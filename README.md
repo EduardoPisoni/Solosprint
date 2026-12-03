@@ -77,7 +77,7 @@ infra         Terraform (planned)
 
 ## Roadmap
 
-- [ ] Phase 0: foundation (repo, Docker, CI)
+- [x] Phase 0: foundation (repo, Docker, CI)
 - [ ] Phase 1: MVP board (hierarchy, sprints, custom columns, configurable labels)
 - [ ] Phase 2: real time and history
 - [ ] Phase 3: reports, workflow rules, custom fields
