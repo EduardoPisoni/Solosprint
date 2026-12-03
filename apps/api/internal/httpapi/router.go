@@ -6,10 +6,11 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 )
 
 // readyTimeout bounds the dependency check behind GET /ready.
@@ -21,11 +22,13 @@ type Pinger interface {
 }
 
 // NewRouter builds the API handler with all routes and middleware.
-func NewRouter(logger *slog.Logger, db Pinger) http.Handler {
+func NewRouter(logger *slog.Logger, db Pinger, svc *board.Service) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("GET /ready", handleReady(logger, db))
+
+	(&boardHandlers{logger: logger, svc: svc}).register(mux)
 
 	return logRequests(logger, mux)
 }
@@ -50,12 +53,6 @@ func handleReady(logger *slog.Logger, db Pinger) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 type statusRecorder struct {

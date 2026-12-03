@@ -1,0 +1,174 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
+)
+
+// JSON shapes of the API. They mirror api-spec/openapi.yaml.
+
+type columnJSON struct {
+	ID       string         `json:"id"`
+	Name     string         `json:"name"`
+	Category board.Category `json:"category"`
+	WIPLimit *int           `json:"wipLimit,omitempty"`
+}
+
+type projectJSON struct {
+	ID        string       `json:"id"`
+	Key       string       `json:"key"`
+	Name      string       `json:"name"`
+	Levels    []string     `json:"levels"`
+	Columns   []columnJSON `json:"columns"`
+	Version   int64        `json:"version"`
+	CreatedAt time.Time    `json:"createdAt"`
+	UpdatedAt time.Time    `json:"updatedAt"`
+}
+
+func toProjectJSON(p *board.Project) projectJSON {
+	cols := make([]columnJSON, len(p.Columns))
+	for i, c := range p.Columns {
+		cols[i] = columnJSON{ID: c.ID.Hex(), Name: c.Name, Category: c.Category, WIPLimit: c.WIPLimit}
+	}
+	return projectJSON{
+		ID:        p.ID.Hex(),
+		Key:       p.Key,
+		Name:      p.Name,
+		Levels:    p.Levels,
+		Columns:   cols,
+		Version:   p.Version,
+		CreatedAt: p.CreatedAt,
+		UpdatedAt: p.UpdatedAt,
+	}
+}
+
+type itemJSON struct {
+	ID          string     `json:"id"`
+	ProjectID   string     `json:"projectId"`
+	Key         string     `json:"key"`
+	Number      int64      `json:"number"`
+	Level       int        `json:"level"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	ParentID    *string    `json:"parentId"`
+	Ancestors   []string   `json:"ancestors"`
+	ColumnID    string     `json:"columnId"`
+	Estimate    *float64   `json:"estimate"`
+	Version     int64      `json:"version"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	CompletedAt *time.Time `json:"completedAt"`
+}
+
+func toItemJSON(it *board.WorkItem) itemJSON {
+	ancestors := make([]string, len(it.Ancestors))
+	for i, a := range it.Ancestors {
+		ancestors[i] = a.Hex()
+	}
+	var parentID *string
+	if it.ParentID != nil {
+		s := it.ParentID.Hex()
+		parentID = &s
+	}
+	return itemJSON{
+		ID:          it.ID.Hex(),
+		ProjectID:   it.ProjectID.Hex(),
+		Key:         it.Key,
+		Number:      it.Number,
+		Level:       it.Level,
+		Title:       it.Title,
+		Description: it.Description,
+		ParentID:    parentID,
+		Ancestors:   ancestors,
+		ColumnID:    it.ColumnID.Hex(),
+		Estimate:    it.Estimate,
+		Version:     it.Version,
+		CreatedAt:   it.CreatedAt,
+		UpdatedAt:   it.UpdatedAt,
+		CompletedAt: it.CompletedAt,
+	}
+}
+
+type columnInputJSON struct {
+	ID       *string        `json:"id"`
+	Name     string         `json:"name"`
+	Category board.Category `json:"category"`
+	WIPLimit *int           `json:"wipLimit"`
+}
+
+// toColumnInputs converts request columns, collecting bad ids in fields.
+// A nil input stays nil, meaning "not sent".
+func toColumnInputs(fields map[string]string, in []columnInputJSON) []board.ColumnInput {
+	if in == nil {
+		return nil
+	}
+	out := make([]board.ColumnInput, len(in))
+	for i, c := range in {
+		out[i] = board.ColumnInput{Name: c.Name, Category: c.Category, WIPLimit: c.WIPLimit}
+		if c.ID != nil {
+			id, err := bson.ObjectIDFromHex(*c.ID)
+			if err != nil {
+				fields["columns["+strconv.Itoa(i)+"].id"] = "is not a valid id"
+				continue
+			}
+			out[i].ID = &id
+		}
+	}
+	return out
+}
+
+type createProjectRequest struct {
+	Key     string            `json:"key"`
+	Name    string            `json:"name"`
+	Levels  []string          `json:"levels"`
+	Columns []columnInputJSON `json:"columns"`
+}
+
+type updateProjectRequest struct {
+	Name    *string           `json:"name"`
+	Levels  []string          `json:"levels"`
+	Columns []columnInputJSON `json:"columns"`
+}
+
+type createItemRequest struct {
+	Level       *int     `json:"level"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	ParentID    *string  `json:"parentId"`
+	ColumnID    *string  `json:"columnId"`
+	Estimate    *float64 `json:"estimate"`
+}
+
+type updateItemRequest struct {
+	Title       *string           `json:"title"`
+	Description *string           `json:"description"`
+	ColumnID    *string           `json:"columnId"`
+	Estimate    nullable[float64] `json:"estimate"`
+}
+
+// nullable tells an absent field (Set false) from an explicit null (Set
+// true, Value nil).
+type nullable[T any] struct {
+	Set   bool
+	Value *T
+}
+
+func (n *nullable[T]) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		n.Value = nil
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	n.Value = &v
+	return nil
+}

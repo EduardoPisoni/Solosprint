@@ -1,13 +1,25 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.1.0
-  description: Agile tooling, for a team of one.
+  version: 0.2.0
+  description: |
+    Agile tooling, for a team of one.
+
+    Errors use RFC 9457 problem details (`application/problem+json`).
+    Updates use optimistic concurrency: every project and item has a
+    `version`, returned as an `ETag`. A `PATCH` must send it back in
+    `If-Match`; if the resource changed in the meantime the answer is
+    `412 Precondition Failed`.
 servers:
   - url: http://localhost:8080
+tags:
+  - name: health
+  - name: projects
+  - name: items
 paths:
   /health:
     get:
+      tags: [health]
       summary: Liveness check
       description: The process is up. Does not check dependencies.
       operationId: getHealth
@@ -20,6 +32,7 @@ paths:
                 $ref: "#/components/schemas/Health"
   /ready:
     get:
+      tags: [health]
       summary: Readiness check
       description: The API can serve requests; its database is reachable.
       operationId: getReady
@@ -40,7 +53,337 @@ paths:
                 $ref: "#/components/schemas/Readiness"
               example:
                 status: unavailable
+
+  /projects:
+    get:
+      tags: [projects]
+      summary: List projects
+      description: Projects ordered by key.
+      operationId: listProjects
+      responses:
+        "200":
+          description: The projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Project"
+    post:
+      tags: [projects]
+      summary: Create a project
+      description: |
+        Omitted `levels` default to Epic, Feature, PBI, Task. Omitted
+        `columns` default to To do, Doing, Done.
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProject"
+            example:
+              key: LIFE
+              name: Personal goals 2027
+              levels: [Goal, Project, Deliverable, Task]
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: The key is already used by another project.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/Invalid"
+
+  /projects/{projectId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [projects]
+      summary: Get a project
+      operationId: getProject
+      responses:
+        "200":
+          description: The project.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [projects]
+      summary: Update a project
+      description: |
+        Send only the fields to change. `columns`, when sent, is the full
+        new list in board order: entries with an `id` keep that column,
+        entries without one create a column, and columns left out are
+        removed. A removed column, or one whose category changes to or from
+        `done`, must have no items.
+      operationId: updateProject
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProject"
+      responses:
+        "200":
+          description: The updated project.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: A column to remove, or to move to or from done, still has items.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+
+  /projects/{projectId}/items:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [items]
+      summary: List work items
+      description: Items of the project ordered by number. Filters combine.
+      operationId: listItems
+      parameters:
+        - name: parentId
+          in: query
+          description: Direct children of this item, or `none` for items without a parent.
+          schema:
+            type: string
+        - name: ancestorId
+          in: query
+          description: Every item below this one, at any depth.
+          schema:
+            $ref: "#/components/schemas/Id"
+        - name: level
+          in: query
+          schema:
+            $ref: "#/components/schemas/Level"
+      responses:
+        "200":
+          description: The items.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WorkItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [items]
+      summary: Create a work item
+      description: |
+        A parent must be an item of the same project at a higher level
+        (lower `level` number); levels may be skipped. Without `columnId`
+        the item goes to the first `todo` column.
+      operationId: createItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateItem"
+            example:
+              level: 3
+              title: Book the dentist
+              parentId: 6650f0c2a1b2c3d4e5f60718
+              estimate: 1
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+
+  /projects/{projectId}/items/{itemId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    get:
+      tags: [items]
+      summary: Get a work item
+      operationId: getItem
+      responses:
+        "200":
+          description: The item.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkItem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [items]
+      summary: Update a work item
+      description: |
+        Send only the fields to change; `estimate: null` clears the
+        estimate. Moving into a `done` column sets `completedAt`, moving
+        out of one clears it.
+      operationId: updateItem
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateItem"
+      responses:
+        "200":
+          description: The updated item.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+
 components:
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Id"
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The ETag from the last read of the resource, e.g. `"3"`.
+      schema:
+        type: string
+        example: '"3"'
+
+  headers:
+    ETag:
+      description: The resource's version, quoted. Send it back in `If-Match`.
+      schema:
+        type: string
+        example: '"1"'
+    Location:
+      description: Path of the created resource.
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: The body is not valid JSON, has unknown fields, or a query parameter is invalid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: The project or item does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Invalid:
+      description: Some fields are invalid; `errors` names them.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: about:blank
+            title: Unprocessable Entity
+            status: 422
+            detail: The request has invalid fields.
+            errors:
+              title: is required
+              parentId: must be at a higher level than the item
+    VersionConflict:
+      description: The resource changed since it was read. Read it again and retry.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    IfMatchRequired:
+      description: The `If-Match` header is missing.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
   schemas:
     Health:
       type: object
@@ -56,3 +399,254 @@ components:
         status:
           type: string
           enum: [ready, unavailable]
+
+    Id:
+      type: string
+      pattern: "^[0-9a-f]{24}$"
+      example: 6650f0c2a1b2c3d4e5f60718
+    Level:
+      type: integer
+      minimum: 0
+      maximum: 3
+      description: Position in the hierarchy; 0 is the top. Its name is `levels[level]` of the project.
+    Category:
+      type: string
+      enum: [todo, in_progress, done]
+      description: What a column means to reports. Each project has at least one column of each.
+
+    Column:
+      type: object
+      required: [id, name, category]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+          maxLength: 40
+        category:
+          $ref: "#/components/schemas/Category"
+        wipLimit:
+          type: integer
+          minimum: 1
+          maximum: 999
+    ColumnInput:
+      type: object
+      required: [name, category]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+          description: Keep an existing column. Omit to create one.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+        category:
+          $ref: "#/components/schemas/Category"
+        wipLimit:
+          type: integer
+          minimum: 1
+          maximum: 999
+
+    Project:
+      type: object
+      required: [id, key, name, levels, columns, version, createdAt, updatedAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        key:
+          type: string
+          pattern: "^[A-Z]{2,10}$"
+          description: Prefix of item keys, e.g. LIFE in LIFE-42.
+          example: LIFE
+        name:
+          type: string
+        levels:
+          type: array
+          description: Names of the four levels, top first.
+          items:
+            type: string
+          minItems: 4
+          maxItems: 4
+          example: [Goal, Project, Deliverable, Task]
+        columns:
+          type: array
+          description: Board columns, in board order.
+          items:
+            $ref: "#/components/schemas/Column"
+        version:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateProject:
+      type: object
+      required: [key, name]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          description: 2 to 10 letters, upper-cased by the API. Unique; cannot be changed later.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        levels:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          minItems: 4
+          maxItems: 4
+        columns:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColumnInput"
+          minItems: 1
+          maxItems: 20
+    UpdateProject:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        levels:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          minItems: 4
+          maxItems: 4
+        columns:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColumnInput"
+          minItems: 1
+          maxItems: 20
+
+    WorkItem:
+      type: object
+      required:
+        - id
+        - projectId
+        - key
+        - number
+        - level
+        - title
+        - description
+        - parentId
+        - ancestors
+        - columnId
+        - estimate
+        - version
+        - createdAt
+        - updatedAt
+        - completedAt
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        projectId:
+          $ref: "#/components/schemas/Id"
+        key:
+          type: string
+          example: LIFE-42
+        number:
+          type: integer
+          format: int64
+        level:
+          $ref: "#/components/schemas/Level"
+        title:
+          type: string
+        description:
+          type: string
+        parentId:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        ancestors:
+          type: array
+          description: Ids from the root down to the parent.
+          items:
+            $ref: "#/components/schemas/Id"
+        columnId:
+          $ref: "#/components/schemas/Id"
+        estimate:
+          type: [number, "null"]
+          minimum: 0
+        version:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the item entered a done column; null while it is not done.
+    CreateItem:
+      type: object
+      required: [level, title]
+      additionalProperties: false
+      properties:
+        level:
+          $ref: "#/components/schemas/Level"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 10000
+        parentId:
+          $ref: "#/components/schemas/Id"
+        columnId:
+          $ref: "#/components/schemas/Id"
+        estimate:
+          type: number
+          minimum: 0
+    UpdateItem:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 10000
+        columnId:
+          $ref: "#/components/schemas/Id"
+        estimate:
+          type: [number, "null"]
+          minimum: 0
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        errors:
+          type: object
+          description: Invalid fields and why, keyed by field path such as `columns[1].name`.
+          additionalProperties:
+            type: string

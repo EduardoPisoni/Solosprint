@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/config"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/httpapi"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/mongodb"
@@ -50,9 +51,18 @@ func run(logger *slog.Logger) error {
 	}()
 	logger.Info("mongodb connected", "database", cfg.MongoDB)
 
+	indexCtx, cancelIndex := context.WithTimeout(ctx, 30*time.Second)
+	err = store.EnsureIndexes(indexCtx)
+	cancelIndex()
+	if err != nil {
+		return err
+	}
+
+	svc := board.NewService(store, time.Now)
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           httpapi.NewRouter(logger, store),
+		Handler:           httpapi.NewRouter(logger, store, svc),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
