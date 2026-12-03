@@ -22,6 +22,7 @@ pnpm dev        # http://localhost:3000
 | `pnpm lint`      | ESLint                                                |
 | `pnpm typecheck` | Generates Next route types, then runs `tsc --noEmit`  |
 | `pnpm gen:api`   | Regenerates `src/lib/api/schema.d.ts` from the contract |
+| `pnpm gen:tokens`| Regenerates `src/styles/tokens.css` from `design/tokens.json` |
 
 ## API types
 
@@ -35,6 +36,15 @@ import type { Schemas } from "@/lib/api";
 
 type Readiness = Schemas["Readiness"]; // { status: "ready" | "unavailable" }
 ```
+
+## Design tokens
+
+Colours, type, radius and fonts come from
+[`design/tokens.json`](../../design/tokens.json) through the generated
+`src/styles/tokens.css`. Use the semantic utilities (`bg-surface`,
+`text-ink-muted`, `bg-brand text-on-brand`, `text-title`, `rounded-md`)
+instead of Tailwind's palette. Details and the full list:
+[`design/README.md`](../../design/README.md).
 
 ## Planned
 

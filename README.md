@@ -1,3 +1,5 @@
+<img src="design/logos/solosprint-app-icon.svg" alt="" width="72" height="72">
+
 # Solosprint
 
 **Agile tooling, for a team of one.**
@@ -25,7 +27,7 @@ sprints and watch your own burndown.
 | -------- | ------------------------------------------------------- |
 | API      | Go (`net/http`, `log/slog`), WebSockets                 |
 | Database | MongoDB (change streams, aggregation pipelines)         |
-| Web      | Next.js, TypeScript, dnd-kit                            |
+| Web      | Next.js, TypeScript, Tailwind CSS, dnd-kit              |
 | Infra    | Docker Compose locally; Render, Vercel, MongoDB Atlas   |
 
 ## Running locally
@@ -71,6 +73,8 @@ See [`apps/web/README.md`](apps/web/README.md).
 apps/api      Go API
 apps/web      Next.js app
 api-spec      OpenAPI contract
+design        Design tokens, brand book and logos
+scripts       Repository scripts (design token generation)
 docs/adr      Architecture decision records
 infra         Terraform (planned)
 ```

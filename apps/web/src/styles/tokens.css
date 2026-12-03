@@ -1,0 +1,116 @@
+/* Solosprint — generated from design/tokens.json by scripts/build-tokens.mjs. Do not edit. */
+
+:root {
+  color-scheme: light;
+  --surface: #F7F6F2;
+  --surface-raised: #FFFFFF;
+  --line: #E2E0D8;
+  --line-strong: #8A8D94;
+  --ink: #16181D;
+  --ink-muted: #5C5F66;
+  --brand: #F15219;
+  --brand-soft: #FCE3D6;
+  --brand-ink: #B23A0F;
+  --on-brand: #16181D;
+  --flow: #1F6B54;
+  --flow-soft: #D7EDE4;
+  --warning: #9A6510;
+  --danger: #C2362B;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface: #121316;
+    --surface-raised: #1B1D21;
+    --line: #2C2F35;
+    --line-strong: #6E737C;
+    --ink: #ECEEF1;
+    --ink-muted: #A4A8B0;
+    --brand: #FF7A45;
+    --brand-soft: #3A2318;
+    --brand-ink: #FF9A70;
+    --on-brand: #16181D;
+    --flow: #5FC6A4;
+    --flow-soft: #173A2F;
+    --warning: #E3A63B;
+    --danger: #F0736A;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #121316;
+  --surface-raised: #1B1D21;
+  --line: #2C2F35;
+  --line-strong: #6E737C;
+  --ink: #ECEEF1;
+  --ink-muted: #A4A8B0;
+  --brand: #FF7A45;
+  --brand-soft: #3A2318;
+  --brand-ink: #FF9A70;
+  --on-brand: #16181D;
+  --flow: #5FC6A4;
+  --flow-soft: #173A2F;
+  --warning: #E3A63B;
+  --danger: #F0736A;
+}
+
+/* Tailwind utilities: bg-surface, text-ink, border-line, bg-brand, ... */
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-on-brand: var(--on-brand);
+  --color-flow: var(--flow);
+  --color-flow-soft: var(--flow-soft);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+}
+
+/* static: emit every variable, so plain CSS can use var(--font-sans) etc. */
+@theme static {
+  --font-display: var(--nf-display, "Space Grotesk"), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--nf-sans, Inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--nf-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --text-display: 56px;
+  --text-display--line-height: 60px;
+  --text-display--font-weight: 600;
+  --text-title: 32px;
+  --text-title--line-height: 40px;
+  --text-title--font-weight: 600;
+  --text-heading: 20px;
+  --text-heading--line-height: 28px;
+  --text-heading--font-weight: 600;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-body--font-weight: 400;
+  --text-small: 13px;
+  --text-small--line-height: 18px;
+  --text-small--font-weight: 400;
+  --text-label: 12px;
+  --text-label--line-height: 16px;
+  --text-label--font-weight: 500;
+  --text-code: 13px;
+  --text-code--line-height: 20px;
+  --text-code--font-weight: 500;
+}
