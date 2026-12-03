@@ -53,6 +53,18 @@ go run ./cmd/api
 go test ./...
 ```
 
+### Web app
+
+Requirements: Node 24+ (pnpm comes through Corepack).
+
+```bash
+cd apps/web
+corepack pnpm install
+corepack pnpm dev   # http://localhost:3000
+```
+
+See [`apps/web/README.md`](apps/web/README.md).
+
 ## Repository layout
 
 ```

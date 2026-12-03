@@ -1,0 +1,52 @@
+name: ci-web
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/web/**", "api-spec/**", ".github/workflows/ci-web.yml"]
+  pull_request:
+    paths: ["apps/web/**", "api-spec/**", ".github/workflows/ci-web.yml"]
+
+defaults:
+  run:
+    working-directory: apps/web
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          # Version comes from "packageManager" in package.json.
+          package_json_file: apps/web/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: API types match the contract
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/lib/api/schema.d.ts || {
+            echo "::error::src/lib/api/schema.d.ts is out of date. Run 'pnpm gen:api' in apps/web and commit the result."
+            exit 1
+          }
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build

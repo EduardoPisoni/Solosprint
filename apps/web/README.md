@@ -1,13 +1,42 @@
 # Solosprint web
 
-Next.js app (not scaffolded yet). Create it from the repository root with:
+Next.js (App Router) app with TypeScript and Tailwind CSS.
+
+## Running
+
+Requirements: Node 24+ and pnpm. With Corepack (bundled with Node), run
+`corepack enable` once, or prefix the commands below with `corepack`.
 
 ```bash
-pnpm create next-app@latest apps/web --ts --eslint --app --src-dir --use-pnpm
+cd apps/web
+pnpm install
+pnpm dev        # http://localhost:3000
 ```
 
-Planned:
+## Scripts
+
+| Script           | What it does                                          |
+| ---------------- | ----------------------------------------------------- |
+| `pnpm dev`       | Dev server with Turbopack                             |
+| `pnpm build`     | Production build                                      |
+| `pnpm lint`      | ESLint                                                |
+| `pnpm typecheck` | Generates Next route types, then runs `tsc --noEmit`  |
+| `pnpm gen:api`   | Regenerates `src/lib/api/schema.d.ts` from the contract |
+
+## API types
+
+TypeScript types for the API are generated from
+[`api-spec/openapi.yaml`](../../api-spec/openapi.yaml) with
+`openapi-typescript`. After changing the contract, run `pnpm gen:api` and
+commit the result: CI fails if the generated file is out of date.
+
+```ts
+import type { Schemas } from "@/lib/api";
+
+type Readiness = Schemas["Readiness"]; // { status: "ready" | "unavailable" }
+```
+
+## Planned
 
 - Board with drag and drop (`dnd-kit`)
 - Backlog tree with configurable level labels
-- TypeScript types generated from `api-spec/openapi.yaml`
