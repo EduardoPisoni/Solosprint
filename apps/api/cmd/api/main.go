@@ -14,6 +14,7 @@ import (
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/config"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/httpapi"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/mongodb"
 )
 
 func main() {
@@ -34,9 +35,24 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
+	store, err := mongodb.Connect(connectCtx, cfg.MongoURI, cfg.MongoDB)
+	cancelConnect()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := store.Close(closeCtx); err != nil {
+			logger.Error("mongodb disconnect", "error", err)
+		}
+	}()
+	logger.Info("mongodb connected", "database", cfg.MongoDB)
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           httpapi.NewRouter(logger),
+		Handler:           httpapi.NewRouter(logger, store),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

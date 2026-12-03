@@ -34,7 +34,8 @@ Requirements: Docker with Compose.
 
 ```bash
 docker compose up --build
-curl http://localhost:8080/health
+curl http://localhost:8080/health   # liveness: the process is up
+curl http://localhost:8080/ready    # readiness: MongoDB is reachable
 ```
 
 MongoDB runs as a single-node replica set (needed for change streams).
