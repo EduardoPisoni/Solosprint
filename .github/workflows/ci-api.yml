@@ -1,0 +1,42 @@
+name: ci-api
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/api/**", ".github/workflows/ci-api.yml"]
+  pull_request:
+    paths: ["apps/api/**", ".github/workflows/ci-api.yml"]
+
+defaults:
+  run:
+    working-directory: apps/api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/api/go.mod
+          # No third-party modules yet; enable once go.sum exists.
+          cache: false
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          working-directory: apps/api
+
+      - name: Test
+        run: go test -race -cover ./...
+
+      - name: Build
+        run: go build ./...

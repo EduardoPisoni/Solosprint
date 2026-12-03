@@ -1,0 +1,34 @@
+services:
+  mongo:
+    image: mongo:8
+    # Single-node replica set: required for change streams and transactions.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the replica set on first run, then reports its status.
+      test: >
+        mongosh --quiet --eval "try { rs.status().ok }
+        catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+
+  api:
+    build: ./apps/api
+    environment:
+      APP_ENV: development
+      PORT: "8080"
+      MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      MONGO_DB: solosprint
+    ports:
+      - "8080:8080"
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo-data:

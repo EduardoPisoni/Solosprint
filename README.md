@@ -1,0 +1,80 @@
+# Solosprint
+
+**Agile tooling, for a team of one.**
+
+Solosprint takes the structure dev teams use to ship software (sprints,
+backlog, boards with custom columns) and applies it to personal
+organization. Plan goals, break them into projects and tasks, run weekly
+sprints and watch your own burndown.
+
+> Status: early development. See the roadmap below.
+
+## Features (planned)
+
+- Work item hierarchy: Epic → Feature → PBI → Task
+- **Configurable level labels**: call them Goal → Project → Deliverable → Task,
+  or anything you like, per project
+- Sprints with burndown and velocity
+- Boards with custom status columns and workflow rules
+- Real-time updates across tabs and devices
+- Full history of every change
+
+## Tech stack
+
+| Layer    | Tech                                                    |
+| -------- | ------------------------------------------------------- |
+| API      | Go (`net/http`, `log/slog`), WebSockets                 |
+| Database | MongoDB (change streams, aggregation pipelines)         |
+| Web      | Next.js, TypeScript, dnd-kit                            |
+| Infra    | Docker Compose locally; Render, Vercel, MongoDB Atlas   |
+
+## Running locally
+
+Requirements: Docker with Compose.
+
+```bash
+docker compose up --build
+curl http://localhost:8080/health
+```
+
+MongoDB runs as a single-node replica set (needed for change streams).
+To connect from your machine with Compass or `mongosh`, use:
+
+```
+mongodb://localhost:27017/?directConnection=true
+```
+
+### API without Docker
+
+```bash
+cd apps/api
+go run ./cmd/api
+go test ./...
+```
+
+## Repository layout
+
+```
+apps/api      Go API
+apps/web      Next.js app
+api-spec      OpenAPI contract
+docs/adr      Architecture decision records
+infra         Terraform (planned)
+```
+
+## Roadmap
+
+- [ ] Phase 0: foundation (repo, Docker, CI)
+- [ ] Phase 1: MVP board (hierarchy, sprints, custom columns, configurable labels)
+- [ ] Phase 2: real time and history
+- [ ] Phase 3: reports, workflow rules, custom fields
+- [ ] Phase 4: quality, observability, security
+- [ ] Phase 5: deploy and v1.0
+
+## Architecture decisions
+
+See [`docs/adr`](docs/adr).
+
+## License
+
+[MIT](LICENSE)
