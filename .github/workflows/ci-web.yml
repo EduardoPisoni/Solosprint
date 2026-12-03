@@ -3,9 +3,9 @@ name: ci-web
 on:
   push:
     branches: [main]
-    paths: ["apps/web/**", "api-spec/**", ".github/workflows/ci-web.yml"]
+    paths: ["apps/web/**", "api-spec/**", "design/**", "scripts/build-tokens.mjs", ".github/workflows/ci-web.yml"]
   pull_request:
-    paths: ["apps/web/**", "api-spec/**", ".github/workflows/ci-web.yml"]
+    paths: ["apps/web/**", "api-spec/**", "design/**", "scripts/build-tokens.mjs", ".github/workflows/ci-web.yml"]
 
 defaults:
   run:
@@ -41,6 +41,9 @@ jobs:
             echo "::error::src/lib/api/schema.d.ts is out of date. Run 'pnpm gen:api' in apps/web and commit the result."
             exit 1
           }
+
+      - name: Design tokens match design/tokens.json
+        run: node ../../scripts/build-tokens.mjs --check
 
       - name: Lint
         run: pnpm lint
