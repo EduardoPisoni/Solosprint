@@ -44,6 +44,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List projects
+         * @description Projects ordered by key.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project
+         * @description Omitted `levels` default to Epic, Feature, PBI, Task. Omitted
+         *     `columns` default to To do, Doing, Done.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** Get a project */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update a project
+         * @description Send only the fields to change. `columns`, when sent, is the full
+         *     new list in board order: entries with an `id` keep that column,
+         *     entries without one create a column, and columns left out are
+         *     removed. A removed column, or one whose category changes to or from
+         *     `done`, must have no items.
+         */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
+    "/projects/{projectId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List work items
+         * @description Items of the project ordered by number. Filters combine.
+         */
+        get: operations["listItems"];
+        put?: never;
+        /**
+         * Create a work item
+         * @description A parent must be an item of the same project at a higher level
+         *     (lower `level` number); levels may be skipped. Without `columnId`
+         *     the item goes to the first `todo` column.
+         */
+        post: operations["createItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                itemId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Get a work item */
+        get: operations["getItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update a work item
+         * @description Send only the fields to change; `estimate: null` clears the
+         *     estimate. Moving into a `done` column sets `completedAt`, moving
+         *     out of one clears it.
+         */
+        patch: operations["updateItem"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -56,11 +162,191 @@ export interface components {
             /** @enum {string} */
             status: "ready" | "unavailable";
         };
+        /** @example 6650f0c2a1b2c3d4e5f60718 */
+        Id: string;
+        /** @description Position in the hierarchy; 0 is the top. Its name is `levels[level]` of the project. */
+        Level: number;
+        /**
+         * @description What a column means to reports. Each project has at least one column of each.
+         * @enum {string}
+         */
+        Category: "todo" | "in_progress" | "done";
+        Column: {
+            id: components["schemas"]["Id"];
+            name: string;
+            category: components["schemas"]["Category"];
+            wipLimit?: number;
+        };
+        ColumnInput: {
+            /** @description Keep an existing column. Omit to create one. */
+            id?: components["schemas"]["Id"];
+            name: string;
+            category: components["schemas"]["Category"];
+            wipLimit?: number;
+        };
+        Project: {
+            id: components["schemas"]["Id"];
+            /**
+             * @description Prefix of item keys, e.g. LIFE in LIFE-42.
+             * @example LIFE
+             */
+            key: string;
+            name: string;
+            /**
+             * @description Names of the four levels, top first.
+             * @example [
+             *       "Goal",
+             *       "Project",
+             *       "Deliverable",
+             *       "Task"
+             *     ]
+             */
+            levels: string[];
+            /** @description Board columns, in board order. */
+            columns: components["schemas"]["Column"][];
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CreateProject: {
+            /** @description 2 to 10 letters, upper-cased by the API. Unique; cannot be changed later. */
+            key: string;
+            name: string;
+            levels?: string[];
+            columns?: components["schemas"]["ColumnInput"][];
+        };
+        UpdateProject: {
+            name?: string;
+            levels?: string[];
+            columns?: components["schemas"]["ColumnInput"][];
+        };
+        WorkItem: {
+            id: components["schemas"]["Id"];
+            projectId: components["schemas"]["Id"];
+            /** @example LIFE-42 */
+            key: string;
+            /** Format: int64 */
+            number: number;
+            level: components["schemas"]["Level"];
+            title: string;
+            description: string;
+            parentId: components["schemas"]["Id"] | null;
+            /** @description Ids from the root down to the parent. */
+            ancestors: components["schemas"]["Id"][];
+            columnId: components["schemas"]["Id"];
+            estimate: number | null;
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /**
+             * Format: date-time
+             * @description When the item entered a done column; null while it is not done.
+             */
+            completedAt: string | null;
+        };
+        CreateItem: {
+            level: components["schemas"]["Level"];
+            title: string;
+            description?: string;
+            parentId?: components["schemas"]["Id"];
+            columnId?: components["schemas"]["Id"];
+            estimate?: number;
+        };
+        UpdateItem: {
+            title?: string;
+            description?: string;
+            columnId?: components["schemas"]["Id"];
+            estimate?: number | null;
+        };
+        /** @description RFC 9457 problem details. */
+        Problem: {
+            type: string;
+            title: string;
+            status: number;
+            detail?: string;
+            /** @description Invalid fields and why, keyed by field path such as `columns[1].name`. */
+            errors?: {
+                [key: string]: string;
+            };
+        };
     };
-    responses: never;
-    parameters: never;
+    responses: {
+        /** @description The body is not valid JSON, has unknown fields, or a query parameter is invalid. */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The project or item does not exist. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Some fields are invalid; `errors` names them. */
+        Invalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "about:blank",
+                 *       "title": "Unprocessable Entity",
+                 *       "status": 422,
+                 *       "detail": "The request has invalid fields.",
+                 *       "errors": {
+                 *         "title": "is required",
+                 *         "parentId": "must be at a higher level than the item"
+                 *       }
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The resource changed since it was read. Read it again and retry. */
+        VersionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The `If-Match` header is missing. */
+        IfMatchRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+    };
+    parameters: {
+        ProjectId: components["schemas"]["Id"];
+        /** @description The ETag from the last read of the resource, e.g. `"3"`. */
+        IfMatch: string;
+    };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description The resource's version, quoted. Send it back in `If-Match`. */
+        ETag: string;
+        /** @description Path of the created resource. */
+        Location: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -122,6 +408,277 @@ export interface operations {
                     "application/json": components["schemas"]["Readiness"];
                 };
             };
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        projects: components["schemas"]["Project"][];
+                    };
+                };
+            };
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "key": "LIFE",
+                 *       "name": "Personal goals 2027",
+                 *       "levels": [
+                 *         "Goal",
+                 *         "Project",
+                 *         "Deliverable",
+                 *         "Task"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateProject"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description The key is already used by another project. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Invalid"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag from the last read of the resource, e.g. `"3"`. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProject"];
+            };
+        };
+        responses: {
+            /** @description The updated project. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            /** @description A column to remove, or to move to or from done, still has items. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["Invalid"];
+            428: components["responses"]["IfMatchRequired"];
+        };
+    };
+    listItems: {
+        parameters: {
+            query?: {
+                /** @description Direct children of this item, or `none` for items without a parent. */
+                parentId?: string;
+                /** @description Every item below this one, at any depth. */
+                ancestorId?: components["schemas"]["Id"];
+                level?: components["schemas"]["Level"];
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["WorkItem"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "level": 3,
+                 *       "title": "Book the dentist",
+                 *       "parentId": "6650f0c2a1b2c3d4e5f60718",
+                 *       "estimate": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateItem"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Invalid"];
+        };
+    };
+    getItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                itemId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag from the last read of the resource, e.g. `"3"`. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                itemId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateItem"];
+            };
+        };
+        responses: {
+            /** @description The updated item. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["Invalid"];
+            428: components["responses"]["IfMatchRequired"];
         };
     };
 }

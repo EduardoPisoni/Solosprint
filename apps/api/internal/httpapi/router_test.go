@@ -16,7 +16,7 @@ type fakePinger struct{ err error }
 func (f fakePinger) Ping(context.Context) error { return f.err }
 
 func newTestRouter(db Pinger) http.Handler {
-	return NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), db)
+	return NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), db, nil)
 }
 
 func TestRoutes(t *testing.T) {
