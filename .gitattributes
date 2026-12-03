@@ -1,0 +1,7 @@
+# Normalize line endings in the repository; check out as LF so gofmt and
+# shell scripts behave the same on Windows as in CI.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary

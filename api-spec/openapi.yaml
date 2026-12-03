@@ -9,6 +9,7 @@ paths:
   /health:
     get:
       summary: Liveness check
+      description: The process is up. Does not check dependencies.
       operationId: getHealth
       responses:
         "200":
@@ -17,6 +18,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /ready:
+    get:
+      summary: Readiness check
+      description: The API can serve requests; its database is reachable.
+      operationId: getReady
+      responses:
+        "200":
+          description: Ready to serve requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              example:
+                status: ready
+        "503":
+          description: A dependency is unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              example:
+                status: unavailable
 components:
   schemas:
     Health:
@@ -26,3 +49,10 @@ components:
         status:
           type: string
           example: ok
+    Readiness:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready, unavailable]
