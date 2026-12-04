@@ -107,7 +107,9 @@ export interface paths {
         };
         /**
          * List work items
-         * @description Items of the project ordered by number. Filters combine.
+         * @description Items of the project ordered by `rank`. Filters combine. Every list
+         *     on the board (a column, a parent's children, the backlog) is this
+         *     order, filtered.
          */
         get: operations["listItems"];
         put?: never;
@@ -115,7 +117,8 @@ export interface paths {
          * Create a work item
          * @description A parent must be an item of the same project at a higher level
          *     (lower `level` number); levels may be skipped. Without `columnId`
-         *     the item goes to the first `todo` column.
+         *     the item goes to the first `todo` column. A new item is ranked after
+         *     every other item of the project.
          */
         post: operations["createItem"];
         delete?: never;
@@ -146,6 +149,11 @@ export interface paths {
          * @description Send only the fields to change; `estimate: null` clears the
          *     estimate. Moving into a `done` column sets `completedAt`, moving
          *     out of one clears it.
+         *
+         *     To reorder, send a `position` naming the item's new neighbours in
+         *     the list the user sees. A card dropped on another column sends
+         *     `columnId` and `position` together, so the move is one write; into
+         *     an empty column, send `columnId` alone and the rank is kept.
          */
         patch: operations["updateItem"];
         trace?: never;
@@ -237,6 +245,13 @@ export interface components {
             /** @description Ids from the root down to the parent. */
             ancestors: components["schemas"]["Id"][];
             columnId: components["schemas"]["Id"];
+            /**
+             * @description Order key, unique within the project. Sort items by comparing
+             *     ranks as byte strings (not with a locale-aware compare). Set
+             *     through `position` on update, never directly.
+             * @example a0V
+             */
+            readonly rank: string;
             estimate: number | null;
             /** Format: int64 */
             version: number;
@@ -263,6 +278,17 @@ export interface components {
             description?: string;
             columnId?: components["schemas"]["Id"];
             estimate?: number | null;
+            position?: components["schemas"]["Position"];
+        };
+        /**
+         * @description Where to put the item: right after `afterId` and right before
+         *     `beforeId`, items of the same project. Send at least one; send only
+         *     `afterId` to move to the end of a list, only `beforeId` to move to
+         *     its start.
+         */
+        Position: {
+            afterId?: components["schemas"]["Id"];
+            beforeId?: components["schemas"]["Id"];
         };
         /** @description RFC 9457 problem details. */
         Problem: {
@@ -676,6 +702,18 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            /**
+             * @description The `position` neighbours are out of order: `afterId` no longer
+             *     comes before `beforeId`. The list is stale; reload it and retry.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             412: components["responses"]["VersionConflict"];
             422: components["responses"]["Invalid"];
             428: components["responses"]["IfMatchRequired"];

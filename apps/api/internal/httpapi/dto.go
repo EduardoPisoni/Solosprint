@@ -59,6 +59,7 @@ type itemJSON struct {
 	ParentID    *string    `json:"parentId"`
 	Ancestors   []string   `json:"ancestors"`
 	ColumnID    string     `json:"columnId"`
+	Rank        string     `json:"rank"`
 	Estimate    *float64   `json:"estimate"`
 	Version     int64      `json:"version"`
 	CreatedAt   time.Time  `json:"createdAt"`
@@ -87,6 +88,7 @@ func toItemJSON(it *board.WorkItem) itemJSON {
 		ParentID:    parentID,
 		Ancestors:   ancestors,
 		ColumnID:    it.ColumnID.Hex(),
+		Rank:        it.Rank,
 		Estimate:    it.Estimate,
 		Version:     it.Version,
 		CreatedAt:   it.CreatedAt,
@@ -150,6 +152,12 @@ type updateItemRequest struct {
 	Description *string           `json:"description"`
 	ColumnID    *string           `json:"columnId"`
 	Estimate    nullable[float64] `json:"estimate"`
+	Position    *positionJSON     `json:"position"`
+}
+
+type positionJSON struct {
+	AfterID  *string `json:"afterId"`
+	BeforeID *string `json:"beforeId"`
 }
 
 // nullable tells an absent field (Set false) from an explicit null (Set

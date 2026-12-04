@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -398,4 +399,95 @@ func TestUpdateItem(t *testing.T) {
 	if back := decodeAs[itemJSON](t, rec); back.Key != "LIFE-1" || back.Title != "Book the dentist" || back.Estimate != nil {
 		t.Fatalf("read back = %+v", back)
 	}
+}
+
+// patchItem sends a PATCH with the item's current ETag.
+func (c apiClient) patchItem(projectID, itemID string, body any) *httptest.ResponseRecorder {
+	c.t.Helper()
+	path := "/projects/" + projectID + "/items/" + itemID
+	rec := c.do(http.MethodGet, path, nil)
+	expect(c.t, rec, http.StatusOK)
+	return c.do(http.MethodPatch, path, body, "If-Match", rec.Header().Get("ETag"))
+}
+
+// itemOrder returns the keys of the project's items as the list returns them.
+func (c apiClient) itemOrder(projectID string) []string {
+	c.t.Helper()
+	rec := c.do(http.MethodGet, "/projects/"+projectID+"/items", nil)
+	expect(c.t, rec, http.StatusOK)
+	items := decodeAs[struct{ Items []itemJSON }](c.t, rec).Items
+	keys := make([]string, len(items))
+	for i, it := range items {
+		keys[i] = it.Key
+	}
+	return keys
+}
+
+func TestMoveItem(t *testing.T) {
+	api := newAPI(t)
+	p := api.createProject(map[string]any{"key": "LIFE", "name": "Goals"})
+	a := api.createItem(p.ID, map[string]any{"level": 3, "title": "A"})
+	b := api.createItem(p.ID, map[string]any{"level": 3, "title": "B"})
+	c := api.createItem(p.ID, map[string]any{"level": 3, "title": "C"})
+
+	if a.Rank == "" || a.Rank >= b.Rank || b.Rank >= c.Rank {
+		t.Fatalf("new items should be ranked in creation order: %q %q %q", a.Rank, b.Rank, c.Rank)
+	}
+	check := func(want ...string) {
+		t.Helper()
+		if got := api.itemOrder(p.ID); !slices.Equal(got, want) {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	}
+	check("LIFE-1", "LIFE-2", "LIFE-3")
+
+	// Between two neighbours.
+	rec := api.patchItem(p.ID, c.ID, map[string]any{"position": map[string]any{"afterId": a.ID, "beforeId": b.ID}})
+	expect(t, rec, http.StatusOK)
+	if got := decodeAs[itemJSON](t, rec); got.Version != 2 || got.Rank <= a.Rank || got.Rank >= b.Rank {
+		t.Fatalf("moved item = %+v", got)
+	}
+	check("LIFE-1", "LIFE-3", "LIFE-2")
+
+	// To the end, then to the start, each with one neighbour.
+	expect(t, api.patchItem(p.ID, a.ID, map[string]any{"position": map[string]any{"afterId": b.ID}}), http.StatusOK)
+	check("LIFE-3", "LIFE-2", "LIFE-1")
+	expect(t, api.patchItem(p.ID, b.ID, map[string]any{"position": map[string]any{"beforeId": c.ID}}), http.StatusOK)
+	check("LIFE-2", "LIFE-3", "LIFE-1")
+
+	// Dropped on another column: column, completedAt and rank in one write.
+	done := columnByCategory(p, board.CategoryDone)
+	rec = api.patchItem(p.ID, a.ID, map[string]any{"columnId": done.ID, "position": map[string]any{"beforeId": b.ID}})
+	expect(t, rec, http.StatusOK)
+	if got := decodeAs[itemJSON](t, rec); got.ColumnID != done.ID || got.CompletedAt == nil || got.Version != 3 {
+		t.Fatalf("item dropped on done = %+v", got)
+	}
+	check("LIFE-1", "LIFE-2", "LIFE-3")
+
+	// A patch without a position keeps the rank.
+	rec = api.patchItem(p.ID, b.ID, map[string]any{"title": "B2"})
+	expect(t, rec, http.StatusOK)
+	check("LIFE-1", "LIFE-2", "LIFE-3")
+
+	// Neighbours out of order: the caller's list is stale.
+	rec = api.patchItem(p.ID, b.ID, map[string]any{"position": map[string]any{"afterId": c.ID, "beforeId": a.ID}})
+	expect(t, rec, http.StatusConflict)
+
+	// Invalid positions.
+	for _, tc := range []struct {
+		position any
+		field    string
+	}{
+		{map[string]any{}, "position"},
+		{map[string]any{"afterId": "nope"}, "position.afterId"},
+		{map[string]any{"afterId": b.ID}, "position.afterId"},
+		{map[string]any{"beforeId": bson.NewObjectID().Hex()}, "position.beforeId"},
+	} {
+		rec := api.patchItem(p.ID, b.ID, map[string]any{"position": tc.position})
+		expect(t, rec, http.StatusUnprocessableEntity)
+		if _, ok := decodeAs[problem](t, rec).Errors[tc.field]; !ok {
+			t.Errorf("position %v: no error on %s", tc.position, tc.field)
+		}
+	}
+	check("LIFE-1", "LIFE-2", "LIFE-3")
 }

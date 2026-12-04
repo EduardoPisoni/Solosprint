@@ -200,3 +200,26 @@ rules and cannot check them across documents anyway.
   code to test well.
 - Burndown history is not stored here. It is derived from `completedAt`
   for now and from the history log once Phase 2 adds it.
+
+## Amendments
+
+### 2026-12-04: ranks need no rebalance, and are unique per project
+
+Implementing drag and drop settled two points the decision left open:
+
+- **No rebalance routine.** Ranks use a variable-length integer part
+  followed by a fraction (as in the `a0V` example above). There is always
+  room for a key between two others, so the "no room between neighbours"
+  case cannot happen. Keys only grow: appending to either end keeps them a
+  few characters long, and repeated drops at the same spot add about one
+  character per six moves. Rebalancing would also rewrite many items and
+  bump their versions, failing other tabs' pending edits with `412`, so it
+  is left out until key length is shown to matter.
+- **One rank space per project.** Each item has a single rank, unique
+  within its project (a unique index on `{ projectId, rank }`). Every list
+  (a column, a parent's children, the backlog) is that one order,
+  filtered. A move names the item's neighbours in the list the user sees;
+  with one neighbour, the other bound is the adjacent rank in the whole
+  project. When two concurrent writes pick the same rank, the unique index
+  refuses the second and the API retries with another rank, so equal ranks
+  never need a tiebreak.

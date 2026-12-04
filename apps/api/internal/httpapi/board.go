@@ -229,10 +229,19 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := map[string]string{}
-	ids := parseIDs(fields, map[string]*string{"columnId": req.ColumnID})
+	rawIDs := map[string]*string{"columnId": req.ColumnID}
+	if req.Position != nil {
+		rawIDs["position.afterId"] = req.Position.AfterID
+		rawIDs["position.beforeId"] = req.Position.BeforeID
+	}
+	ids := parseIDs(fields, rawIDs)
 	if len(fields) > 0 {
 		h.fail(w, r, &board.ValidationError{Fields: fields})
 		return
+	}
+	var position *board.Position
+	if req.Position != nil {
+		position = &board.Position{AfterID: ids["position.afterId"], BeforeID: ids["position.beforeId"]}
 	}
 
 	item, err := h.svc.UpdateItem(r.Context(), board.DevOwnerID, projectID, itemID, version, board.ItemPatch{
@@ -240,6 +249,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		Description: req.Description,
 		ColumnID:    ids["columnId"],
 		Estimate:    board.Nullable[float64]{Set: req.Estimate.Set, Value: req.Estimate.Value},
+		Position:    position,
 	})
 	if err != nil {
 		h.fail(w, r, err)
