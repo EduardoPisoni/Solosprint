@@ -27,6 +27,7 @@ func (h *boardHandlers) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /projects/{projectId}/items", h.createItem)
 	mux.HandleFunc("GET /projects/{projectId}/items/{itemId}", h.getItem)
 	mux.HandleFunc("PATCH /projects/{projectId}/items/{itemId}", h.updateItem)
+	mux.HandleFunc("DELETE /projects/{projectId}/items/{itemId}", h.deleteItem)
 }
 
 func (h *boardHandlers) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -229,7 +230,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := map[string]string{}
-	rawIDs := map[string]*string{"columnId": req.ColumnID}
+	rawIDs := map[string]*string{"columnId": req.ColumnID, "parentId": req.ParentID.Value}
 	if req.Position != nil {
 		rawIDs["position.afterId"] = req.Position.AfterID
 		rawIDs["position.beforeId"] = req.Position.BeforeID
@@ -247,6 +248,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 	item, err := h.svc.UpdateItem(r.Context(), board.DevOwnerID, projectID, itemID, version, board.ItemPatch{
 		Title:       req.Title,
 		Description: req.Description,
+		ParentID:    board.Nullable[bson.ObjectID]{Set: req.ParentID.Set, Value: ids["parentId"]},
 		ColumnID:    ids["columnId"],
 		Estimate:    board.Nullable[float64]{Set: req.Estimate.Set, Value: req.Estimate.Value},
 		Position:    position,
@@ -256,6 +258,35 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeItem(w, http.StatusOK, item)
+}
+
+func (h *boardHandlers) deleteItem(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := pathID(w, r, "projectId")
+	if !ok {
+		return
+	}
+	itemID, ok := pathID(w, r, "itemId")
+	if !ok {
+		return
+	}
+	var subtree bool
+	if s := r.URL.Query().Get("subtree"); s != "" {
+		var err error
+		if subtree, err = strconv.ParseBool(s); err != nil {
+			writeProblem(w, http.StatusBadRequest, "Invalid query parameters.", map[string]string{"subtree": "must be true or false"})
+			return
+		}
+	}
+	version, ok := ifMatchVersion(w, r)
+	if !ok {
+		return
+	}
+
+	if err := h.svc.DeleteItem(r.Context(), board.DevOwnerID, projectID, itemID, version, subtree); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeProject(w http.ResponseWriter, status int, p *board.Project) {
