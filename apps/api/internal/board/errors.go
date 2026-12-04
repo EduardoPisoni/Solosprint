@@ -14,6 +14,7 @@ var (
 	ErrColumnInUse     = errors.New("columns that are removed, or that change to or from a done category, must have no items")
 	// ErrPositionStale means the neighbours given for a move are not in
 	// that order any more: the caller's list is out of date.
+	ErrHasChildren   = errors.New("the item has children: delete the whole subtree, or move or delete the children first")
 	ErrPositionStale = errors.New("position: the item named by afterId no longer comes before the one named by beforeId; reload the list and retry")
 	// ErrRankTaken is returned by Repository writes when another item of
 	// the project already holds the rank. The service retries with

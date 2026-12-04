@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Agile tooling, for a team of one.
 
@@ -295,6 +295,10 @@ paths:
         the list the user sees. A card dropped on another column sends
         `columnId` and `position` together, so the move is one write; into
         an empty column, send `columnId` alone and the rank is kept.
+
+        A new `parentId` moves the item with its whole subtree, in one
+        transaction: the descendants' `ancestors` change and their
+        `version` goes up by one. `parentId: null` makes the item a root.
       operationId: updateItem
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -330,6 +334,39 @@ paths:
           $ref: "#/components/responses/VersionConflict"
         "422":
           $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+    delete:
+      tags: [items]
+      summary: Delete a work item
+      description: |
+        Deletes the item at the version in `If-Match`. An item with
+        children is refused unless `subtree=true`, which deletes the item
+        and all its descendants in one transaction.
+      operationId: deleteItem
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+        - name: subtree
+          in: query
+          description: Also delete every descendant of the item.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The item has children and `subtree` is not `true`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
         "428":
           $ref: "#/components/responses/IfMatchRequired"
 
@@ -652,6 +689,13 @@ components:
         description:
           type: string
           maxLength: 10000
+        parentId:
+          description: |
+            New parent, at a higher level than the item and outside its
+            subtree; `null` for none.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
         columnId:
           $ref: "#/components/schemas/Id"
         estimate:

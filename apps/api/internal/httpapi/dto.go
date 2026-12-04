@@ -150,6 +150,7 @@ type createItemRequest struct {
 type updateItemRequest struct {
 	Title       *string           `json:"title"`
 	Description *string           `json:"description"`
+	ParentID    nullable[string]  `json:"parentId"`
 	ColumnID    *string           `json:"columnId"`
 	Estimate    nullable[float64] `json:"estimate"`
 	Position    *positionJSON     `json:"position"`

@@ -141,7 +141,13 @@ export interface paths {
         get: operations["getItem"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a work item
+         * @description Deletes the item at the version in `If-Match`. An item with
+         *     children is refused unless `subtree=true`, which deletes the item
+         *     and all its descendants in one transaction.
+         */
+        delete: operations["deleteItem"];
         options?: never;
         head?: never;
         /**
@@ -154,6 +160,10 @@ export interface paths {
          *     the list the user sees. A card dropped on another column sends
          *     `columnId` and `position` together, so the move is one write; into
          *     an empty column, send `columnId` alone and the rank is kept.
+         *
+         *     A new `parentId` moves the item with its whole subtree, in one
+         *     transaction: the descendants' `ancestors` change and their
+         *     `version` goes up by one. `parentId: null` makes the item a root.
          */
         patch: operations["updateItem"];
         trace?: never;
@@ -276,6 +286,11 @@ export interface components {
         UpdateItem: {
             title?: string;
             description?: string;
+            /**
+             * @description New parent, at a higher level than the item and outside its
+             *     subtree; `null` for none.
+             */
+            parentId?: components["schemas"]["Id"] | null;
             columnId?: components["schemas"]["Id"];
             estimate?: number | null;
             position?: components["schemas"]["Position"];
@@ -669,6 +684,46 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    deleteItem: {
+        parameters: {
+            query?: {
+                /** @description Also delete every descendant of the item. */
+                subtree?: boolean;
+            };
+            header: {
+                /** @description The ETag from the last read of the resource, e.g. `"3"`. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                itemId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            /** @description The item has children and `subtree` is not `true`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            412: components["responses"]["VersionConflict"];
+            428: components["responses"]["IfMatchRequired"];
         };
     };
     updateItem: {

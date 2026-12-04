@@ -259,6 +259,8 @@ func (s *Store) UpdateItem(ctx context.Context, item *board.WorkItem, expectedVe
 		bson.D{{Key: "$set", Value: bson.D{
 			{Key: "title", Value: item.Title},
 			{Key: "description", Value: item.Description},
+			{Key: "parentId", Value: item.ParentID},
+			{Key: "ancestors", Value: item.Ancestors},
 			{Key: "columnId", Value: item.ColumnID},
 			{Key: "rank", Value: item.Rank},
 			{Key: "estimate", Value: item.Estimate},
@@ -274,6 +276,86 @@ func (s *Store) UpdateItem(ctx context.Context, item *board.WorkItem, expectedVe
 		return board.ErrVersionConflict
 	}
 	return nil
+}
+
+// MoveItem writes item like UpdateItem and, in the same transaction,
+// gives every descendant the item's new path: item.Ancestors, the item,
+// then the part of its path below the item.
+func (s *Store) MoveItem(ctx context.Context, item *board.WorkItem, expectedVersion int64) error {
+	prefix := item.Ancestors
+	if prefix == nil {
+		prefix = []bson.ObjectID{} // $concatArrays of null is null
+	}
+	return s.inTransaction(ctx, func(ctx context.Context) error {
+		if err := s.UpdateItem(ctx, item, expectedVersion); err != nil {
+			return err
+		}
+		pathBelow := bson.D{{Key: "$slice", Value: bson.A{
+			"$ancestors",
+			bson.D{{Key: "$indexOfArray", Value: bson.A{"$ancestors", item.ID}}},
+			board.LevelCount,
+		}}}
+		_, err := s.items().UpdateMany(ctx,
+			bson.D{{Key: "projectId", Value: item.ProjectID}, {Key: "ancestors", Value: item.ID}},
+			mongo.Pipeline{{{Key: "$set", Value: bson.D{
+				{Key: "ancestors", Value: bson.D{{Key: "$concatArrays", Value: bson.A{prefix, pathBelow}}}},
+				{Key: "version", Value: bson.D{{Key: "$add", Value: bson.A{"$version", 1}}}},
+				{Key: "updatedAt", Value: item.UpdatedAt},
+			}}}},
+		)
+		return err
+	})
+}
+
+// HasChildren reports whether any item of the project has id as parent.
+func (s *Store) HasChildren(ctx context.Context, projectID, id bson.ObjectID) (bool, error) {
+	n, err := s.items().CountDocuments(ctx,
+		bson.D{{Key: "projectId", Value: projectID}, {Key: "parentId", Value: id}},
+		options.Count().SetLimit(1),
+	)
+	return n > 0, err
+}
+
+// DeleteItem deletes the item if the stored version is still
+// expectedVersion; with withSubtree, its descendants too, in one
+// transaction.
+func (s *Store) DeleteItem(ctx context.Context, projectID, id bson.ObjectID, expectedVersion int64, withSubtree bool) error {
+	deleteItem := func(ctx context.Context) error {
+		res, err := s.items().DeleteOne(ctx, bson.D{
+			{Key: "_id", Value: id}, {Key: "projectId", Value: projectID}, {Key: "version", Value: expectedVersion},
+		})
+		if err != nil {
+			return err
+		}
+		if res.DeletedCount == 0 {
+			return board.ErrVersionConflict
+		}
+		return nil
+	}
+	if !withSubtree {
+		return deleteItem(ctx)
+	}
+	return s.inTransaction(ctx, func(ctx context.Context) error {
+		if err := deleteItem(ctx); err != nil {
+			return err
+		}
+		_, err := s.items().DeleteMany(ctx, bson.D{{Key: "projectId", Value: projectID}, {Key: "ancestors", Value: id}})
+		return err
+	})
+}
+
+// inTransaction runs fn in a transaction, retried by the driver on
+// transient errors. An error from fn aborts it and is returned as is.
+func (s *Store) inTransaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	sess, err := s.client.StartSession()
+	if err != nil {
+		return err
+	}
+	defer sess.EndSession(ctx)
+	_, err = sess.WithTransaction(ctx, func(ctx context.Context) (any, error) {
+		return nil, fn(ctx)
+	})
+	return err
 }
 
 // LastRank returns the highest rank in the project, or "" without items.

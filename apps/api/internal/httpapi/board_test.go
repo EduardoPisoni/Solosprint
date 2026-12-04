@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -490,4 +491,74 @@ func TestMoveItem(t *testing.T) {
 		}
 	}
 	check("LIFE-1", "LIFE-2", "LIFE-3")
+}
+
+func TestMoveSubtreeAndDelete(t *testing.T) {
+	api := newAPI(t)
+	p := api.createProject(map[string]any{"key": "LIFE", "name": "Goals"})
+	g1 := api.createItem(p.ID, map[string]any{"level": 0, "title": "G1"})
+	g2 := api.createItem(p.ID, map[string]any{"level": 0, "title": "G2"})
+	proj := api.createItem(p.ID, map[string]any{"level": 1, "title": "P", "parentId": g1.ID})
+	deliv := api.createItem(p.ID, map[string]any{"level": 2, "title": "D", "parentId": proj.ID})
+	task := api.createItem(p.ID, map[string]any{"level": 3, "title": "T", "parentId": deliv.ID})
+
+	get := func(id string) itemJSON {
+		t.Helper()
+		rec := api.do(http.MethodGet, "/projects/"+p.ID+"/items/"+id, nil)
+		expect(t, rec, http.StatusOK)
+		return decodeAs[itemJSON](t, rec)
+	}
+	subtree := func(id string) []string {
+		t.Helper()
+		rec := api.do(http.MethodGet, "/projects/"+p.ID+"/items?ancestorId="+id, nil)
+		expect(t, rec, http.StatusOK)
+		var titles []string
+		for _, it := range decodeAs[struct{ Items []itemJSON }](t, rec).Items {
+			titles = append(titles, it.Title)
+		}
+		return titles
+	}
+
+	// Move P with its subtree under G2, in one transaction.
+	rec := api.patchItem(p.ID, proj.ID, map[string]any{"parentId": g2.ID})
+	expect(t, rec, http.StatusOK)
+	if got := decodeAs[itemJSON](t, rec); got.ParentID == nil || *got.ParentID != g2.ID || !slices.Equal(got.Ancestors, []string{g2.ID}) {
+		t.Fatalf("moved P = %+v", got)
+	}
+	if got := get(task.ID); !slices.Equal(got.Ancestors, []string{g2.ID, proj.ID, deliv.ID}) || got.Version != 2 {
+		t.Fatalf("T after the move = %+v", got)
+	}
+	if got := subtree(g1.ID); len(got) != 0 {
+		t.Fatalf("G1 still has descendants %v", got)
+	}
+	if got := subtree(g2.ID); !slices.Equal(got, []string{"P", "D", "T"}) {
+		t.Fatalf("G2 descendants = %v", got)
+	}
+
+	// To the top with an explicit null.
+	rec = api.patchItem(p.ID, proj.ID, `{"parentId": null}`)
+	expect(t, rec, http.StatusOK)
+	if got := get(deliv.ID); !slices.Equal(got.Ancestors, []string{proj.ID}) {
+		t.Fatalf("D after moving P to the top = %+v", got)
+	}
+
+	// Under its own descendant.
+	rec = api.patchItem(p.ID, proj.ID, map[string]any{"parentId": task.ID})
+	expect(t, rec, http.StatusUnprocessableEntity)
+
+	// Delete: If-Match required, children refused without subtree.
+	path := "/projects/" + p.ID + "/items/" + deliv.ID
+	expect(t, api.do(http.MethodDelete, path, nil), http.StatusPreconditionRequired)
+	etag := `"` + strconv.FormatInt(get(deliv.ID).Version, 10) + `"`
+	expect(t, api.do(http.MethodDelete, path, nil, "If-Match", etag), http.StatusConflict)
+	expect(t, api.do(http.MethodDelete, path+"?subtree=maybe", nil, "If-Match", etag), http.StatusBadRequest)
+	expect(t, api.do(http.MethodDelete, path+"?subtree=true", nil, "If-Match", `"99"`), http.StatusPreconditionFailed)
+	expect(t, api.do(http.MethodDelete, path+"?subtree=true", nil, "If-Match", etag), http.StatusNoContent)
+
+	expect(t, api.do(http.MethodGet, path, nil), http.StatusNotFound)
+	expect(t, api.do(http.MethodGet, "/projects/"+p.ID+"/items/"+task.ID, nil), http.StatusNotFound)
+	if got := api.itemOrder(p.ID); !slices.Equal(got, []string{"LIFE-1", "LIFE-2", "LIFE-3"}) {
+		t.Fatalf("items left = %v", got)
+	}
+	expect(t, api.do(http.MethodDelete, path, nil, "If-Match", etag), http.StatusNotFound)
 }

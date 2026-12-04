@@ -32,9 +32,20 @@ type Repository interface {
 	GetItem(ctx context.Context, projectID, id bson.ObjectID) (*WorkItem, error)
 	// ListItems returns the project's items matching f, ordered by rank.
 	ListItems(ctx context.Context, projectID bson.ObjectID, f ItemFilter) ([]WorkItem, error)
-	// UpdateItem writes the editable fields, rank, version and timestamps
-	// of item, if the stored version is still expectedVersion.
+	// UpdateItem writes the editable fields, parent, ancestors, rank,
+	// version and timestamps of item, if the stored version is still
+	// expectedVersion.
 	UpdateItem(ctx context.Context, item *WorkItem, expectedVersion int64) error
+	// MoveItem is UpdateItem for an item whose parent changed: in the
+	// same transaction it rewrites the ancestors of every descendant to
+	// start with item.Ancestors, and bumps their versions.
+	MoveItem(ctx context.Context, item *WorkItem, expectedVersion int64) error
+	// HasChildren reports whether any item has id as its parent.
+	HasChildren(ctx context.Context, projectID, id bson.ObjectID) (bool, error)
+	// DeleteItem deletes the item if the stored version is still
+	// expectedVersion, and with withSubtree all its descendants in the
+	// same transaction.
+	DeleteItem(ctx context.Context, projectID, id bson.ObjectID, expectedVersion int64, withSubtree bool) error
 	// LastRank returns the highest rank in the project, or "" when it has
 	// no items.
 	LastRank(ctx context.Context, projectID bson.ObjectID) (string, error)
@@ -208,17 +219,10 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 	}
 
 	ancestors := []bson.ObjectID{}
-	if in.ParentID != nil && !fe.has("level") {
-		parent, err := s.repo.GetItem(ctx, p.ID, *in.ParentID)
-		switch {
-		case errors.Is(err, ErrNotFound):
-			fe.add("parentId", "is not an item of this project")
-		case err != nil:
+	if !fe.has("level") {
+		ancestors, err = s.ancestorsUnder(ctx, fe, p.ID, in.Level, in.ParentID, nil)
+		if err != nil {
 			return nil, err
-		case parent.Level >= in.Level:
-			fe.add("parentId", "must be at a higher level than the item")
-		default:
-			ancestors = append(slices.Clone(parent.Ancestors), parent.ID)
 		}
 	}
 	if err := fe.err(); err != nil {
@@ -321,9 +325,11 @@ type Position struct {
 }
 
 // ItemPatch lists the item fields to change; nil leaves a field as is.
+// ParentID set with a nil Value makes the item a root.
 type ItemPatch struct {
 	Title       *string
 	Description *string
+	ParentID    Nullable[bson.ObjectID]
 	ColumnID    *bson.ObjectID
 	Estimate    Nullable[float64]
 	Position    *Position
@@ -332,7 +338,8 @@ type ItemPatch struct {
 // UpdateItem applies patch if the item is still at version. Moving into a
 // done column sets completedAt; moving out of one clears it. A position
 // gives the item a new rank and can come with a column change, so a card
-// dropped on another column is one write.
+// dropped on another column is one write. A new parent moves the item
+// with its whole subtree.
 func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.ObjectID, version int64, patch ItemPatch) (*WorkItem, error) {
 	p, err := s.repo.GetProject(ctx, ownerID, projectID)
 	if err != nil {
@@ -357,6 +364,15 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	if patch.Estimate.Set {
 		validateEstimate(fe, patch.Estimate.Value)
 		updated.Estimate = patch.Estimate.Value
+	}
+	reparent := patch.ParentID.Set && !sameID(item.ParentID, patch.ParentID.Value)
+	if reparent {
+		ancestors, err := s.ancestorsUnder(ctx, fe, p.ID, item.Level, patch.ParentID.Value, &item.ID)
+		if err != nil {
+			return nil, err
+		}
+		updated.ParentID = patch.ParentID.Value
+		updated.Ancestors = ancestors
 	}
 
 	now := s.timestamp()
@@ -393,6 +409,9 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	updated.UpdatedAt = now
 	write := func(r string) error {
 		updated.Rank = r
+		if reparent {
+			return s.repo.MoveItem(ctx, &updated, version)
+		}
 		return s.repo.UpdateItem(ctx, &updated, version)
 	}
 	if patch.Position != nil {
@@ -405,6 +424,64 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	}
 	updated.Key = itemKey(p.Key, updated.Number)
 	return &updated, nil
+}
+
+// DeleteItem deletes an item if it is still at version. An item with
+// children is deleted only with withSubtree, which deletes all its
+// descendants too.
+func (s *Service) DeleteItem(ctx context.Context, ownerID, projectID, id bson.ObjectID, version int64, withSubtree bool) error {
+	p, err := s.repo.GetProject(ctx, ownerID, projectID)
+	if err != nil {
+		return err
+	}
+	item, err := s.repo.GetItem(ctx, p.ID, id)
+	if err != nil {
+		return err
+	}
+	if item.Version != version {
+		return ErrVersionConflict
+	}
+	if !withSubtree {
+		has, err := s.repo.HasChildren(ctx, p.ID, item.ID)
+		if err != nil {
+			return err
+		}
+		if has {
+			return ErrHasChildren
+		}
+	}
+	return s.repo.DeleteItem(ctx, p.ID, item.ID, version, withSubtree)
+}
+
+// ancestorsUnder returns the ancestors of an item at level placed under
+// parentID: none for a nil parentID. self is the item when it already
+// exists, so it cannot go under itself or its own subtree. Invalid
+// parents are added to fe.
+func (s *Service) ancestorsUnder(ctx context.Context, fe fieldErrors, projectID bson.ObjectID, level int, parentID, self *bson.ObjectID) ([]bson.ObjectID, error) {
+	if parentID == nil {
+		return []bson.ObjectID{}, nil
+	}
+	parent, err := s.repo.GetItem(ctx, projectID, *parentID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		fe.add("parentId", "is not an item of this project")
+	case err != nil:
+		return nil, err
+	case self != nil && (parent.ID == *self || slices.Contains(parent.Ancestors, *self)):
+		fe.add("parentId", "cannot be the item itself or one of its descendants")
+	case parent.Level >= level:
+		fe.add("parentId", "must be at a higher level than the item")
+	default:
+		return append(slices.Clone(parent.Ancestors), parent.ID), nil
+	}
+	return nil, nil
+}
+
+func sameID(a, b *bson.ObjectID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // rankBounds returns the ranks that the new rank of item itemID must lie
