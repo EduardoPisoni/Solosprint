@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Agile tooling, for a team of one.
 
@@ -183,7 +183,10 @@ paths:
     get:
       tags: [items]
       summary: List work items
-      description: Items of the project ordered by number. Filters combine.
+      description: |
+        Items of the project ordered by `rank`. Filters combine. Every list
+        on the board (a column, a parent's children, the backlog) is this
+        order, filtered.
       operationId: listItems
       parameters:
         - name: parentId
@@ -223,7 +226,8 @@ paths:
       description: |
         A parent must be an item of the same project at a higher level
         (lower `level` number); levels may be skipped. Without `columnId`
-        the item goes to the first `todo` column.
+        the item goes to the first `todo` column. A new item is ranked after
+        every other item of the project.
       operationId: createItem
       requestBody:
         required: true
@@ -286,6 +290,11 @@ paths:
         Send only the fields to change; `estimate: null` clears the
         estimate. Moving into a `done` column sets `completedAt`, moving
         out of one clears it.
+
+        To reorder, send a `position` naming the item's new neighbours in
+        the list the user sees. A card dropped on another column sends
+        `columnId` and `position` together, so the move is one write; into
+        an empty column, send `columnId` alone and the rank is kept.
       operationId: updateItem
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -309,6 +318,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The `position` neighbours are out of order: `afterId` no longer
+            comes before `beforeId`. The list is stale; reload it and retry.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "412":
           $ref: "#/components/responses/VersionConflict"
         "422":
@@ -545,6 +562,7 @@ components:
         - parentId
         - ancestors
         - columnId
+        - rank
         - estimate
         - version
         - createdAt
@@ -578,6 +596,14 @@ components:
             $ref: "#/components/schemas/Id"
         columnId:
           $ref: "#/components/schemas/Id"
+        rank:
+          type: string
+          readOnly: true
+          description: |
+            Order key, unique within the project. Sort items by comparing
+            ranks as byte strings (not with a locale-aware compare). Set
+            through `position` on update, never directly.
+          example: a0V
         estimate:
           type: [number, "null"]
           minimum: 0
@@ -631,6 +657,22 @@ components:
         estimate:
           type: [number, "null"]
           minimum: 0
+        position:
+          $ref: "#/components/schemas/Position"
+    Position:
+      type: object
+      description: |
+        Where to put the item: right after `afterId` and right before
+        `beforeId`, items of the same project. Send at least one; send only
+        `afterId` to move to the end of a list, only `beforeId` to move to
+        its start.
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        afterId:
+          $ref: "#/components/schemas/Id"
+        beforeId:
+          $ref: "#/components/schemas/Id"
 
     Problem:
       type: object

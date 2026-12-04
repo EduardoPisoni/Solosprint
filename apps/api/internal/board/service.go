@@ -8,12 +8,15 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/rank"
 )
 
 // Repository is the storage the service needs. Implementations return
 // ErrNotFound for missing documents, ErrKeyTaken for a duplicate project
-// key and ErrVersionConflict when an update's expected version no longer
-// matches.
+// key, ErrRankTaken when an item write would give two items of a project
+// the same rank, and ErrVersionConflict when an update's expected version
+// no longer matches.
 type Repository interface {
 	InsertProject(ctx context.Context, p *Project) error
 	GetProject(ctx context.Context, ownerID, id bson.ObjectID) (*Project, error)
@@ -27,10 +30,19 @@ type Repository interface {
 
 	InsertItem(ctx context.Context, item *WorkItem) error
 	GetItem(ctx context.Context, projectID, id bson.ObjectID) (*WorkItem, error)
+	// ListItems returns the project's items matching f, ordered by rank.
 	ListItems(ctx context.Context, projectID bson.ObjectID, f ItemFilter) ([]WorkItem, error)
-	// UpdateItem writes the editable fields, version and timestamps of
-	// item, if the stored version is still expectedVersion.
+	// UpdateItem writes the editable fields, rank, version and timestamps
+	// of item, if the stored version is still expectedVersion.
 	UpdateItem(ctx context.Context, item *WorkItem, expectedVersion int64) error
+	// LastRank returns the highest rank in the project, or "" when it has
+	// no items.
+	LastRank(ctx context.Context, projectID bson.ObjectID) (string, error)
+	// RankAfter returns the lowest rank above r, and RankBefore the
+	// highest rank below r, among the project's items other than exclude.
+	// Both return "" when there is none.
+	RankAfter(ctx context.Context, projectID bson.ObjectID, r string, exclude bson.ObjectID) (string, error)
+	RankBefore(ctx context.Context, projectID bson.ObjectID, r string, exclude bson.ObjectID) (string, error)
 	CountItemsInColumns(ctx context.Context, projectID bson.ObjectID, columnIDs []bson.ObjectID) (int64, error)
 }
 
@@ -217,6 +229,11 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 	if err != nil {
 		return nil, err
 	}
+	// New items go to the end of every list.
+	lastRank, err := s.repo.LastRank(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	now := s.timestamp()
 	item := &WorkItem{
@@ -237,7 +254,11 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 	if column.Category == CategoryDone {
 		item.CompletedAt = &now
 	}
-	if err := s.repo.InsertItem(ctx, item); err != nil {
+	err = withRank(lastRank, "", func(r string) error {
+		item.Rank = r
+		return s.repo.InsertItem(ctx, item)
+	})
+	if err != nil {
 		return nil, err
 	}
 	item.Key = itemKey(p.Key, item.Number)
@@ -254,7 +275,7 @@ type ItemFilter struct {
 }
 
 // ListItems returns items of one of the owner's projects, ordered by
-// number.
+// rank.
 func (s *Service) ListItems(ctx context.Context, ownerID, projectID bson.ObjectID, f ItemFilter) ([]WorkItem, error) {
 	p, err := s.repo.GetProject(ctx, ownerID, projectID)
 	if err != nil {
@@ -291,16 +312,27 @@ type Nullable[T any] struct {
 	Value *T
 }
 
+// Position places an item between two neighbours in a list the caller
+// shows, such as a board column or a parent's children. Either neighbour
+// may be nil, for the start or the end of that list, but not both.
+type Position struct {
+	AfterID  *bson.ObjectID
+	BeforeID *bson.ObjectID
+}
+
 // ItemPatch lists the item fields to change; nil leaves a field as is.
 type ItemPatch struct {
 	Title       *string
 	Description *string
 	ColumnID    *bson.ObjectID
 	Estimate    Nullable[float64]
+	Position    *Position
 }
 
 // UpdateItem applies patch if the item is still at version. Moving into a
-// done column sets completedAt; moving out of one clears it.
+// done column sets completedAt; moving out of one clears it. A position
+// gives the item a new rank and can come with a column change, so a card
+// dropped on another column is one write.
 func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.ObjectID, version int64, patch ItemPatch) (*WorkItem, error) {
 	p, err := s.repo.GetProject(ctx, ownerID, projectID)
 	if err != nil {
@@ -341,15 +373,112 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 			updated.CompletedAt = &now
 		}
 	}
+
+	var lower, upper string
+	var posErr error
+	if patch.Position != nil {
+		lower, upper, posErr = s.rankBounds(ctx, fe, p.ID, item.ID, *patch.Position)
+		if posErr != nil && !errors.Is(posErr, ErrPositionStale) {
+			return nil, posErr
+		}
+	}
 	if err := fe.err(); err != nil {
 		return nil, err
+	}
+	if posErr != nil {
+		return nil, posErr
 	}
 
 	updated.Version = version + 1
 	updated.UpdatedAt = now
-	if err := s.repo.UpdateItem(ctx, &updated, version); err != nil {
+	write := func(r string) error {
+		updated.Rank = r
+		return s.repo.UpdateItem(ctx, &updated, version)
+	}
+	if patch.Position != nil {
+		err = withRank(lower, upper, write)
+	} else {
+		err = write(item.Rank)
+	}
+	if err != nil {
 		return nil, err
 	}
 	updated.Key = itemKey(p.Key, updated.Number)
 	return &updated, nil
+}
+
+// rankBounds returns the ranks that the new rank of item itemID must lie
+// strictly between ("" for an open end). Invalid neighbours are added to
+// fe; neighbours out of order give ErrPositionStale.
+//
+// Ranks are global to the project, so with one neighbour the other bound
+// is the adjacent rank in the whole project. It lies outside the caller's
+// list or is its next item, so the result is right for any list.
+func (s *Service) rankBounds(ctx context.Context, fe fieldErrors, projectID, itemID bson.ObjectID, pos Position) (lower, upper string, err error) {
+	if pos.AfterID == nil && pos.BeforeID == nil {
+		fe.add("position", "needs afterId, beforeId or both")
+		return "", "", nil
+	}
+	neighbour := func(field string, id *bson.ObjectID) (*WorkItem, error) {
+		if id == nil {
+			return nil, nil
+		}
+		if *id == itemID {
+			fe.add(field, "cannot be the item itself")
+			return nil, nil
+		}
+		n, err := s.repo.GetItem(ctx, projectID, *id)
+		if errors.Is(err, ErrNotFound) {
+			fe.add(field, "is not an item of this project")
+			return nil, nil
+		}
+		return n, err
+	}
+	after, err := neighbour("position.afterId", pos.AfterID)
+	if err != nil {
+		return "", "", err
+	}
+	before, err := neighbour("position.beforeId", pos.BeforeID)
+	if err != nil {
+		return "", "", err
+	}
+	if fe.has("position.afterId") || fe.has("position.beforeId") {
+		return "", "", nil
+	}
+
+	switch {
+	case after != nil && before != nil:
+		if after.Rank >= before.Rank {
+			return "", "", ErrPositionStale
+		}
+		return after.Rank, before.Rank, nil
+	case after != nil:
+		upper, err := s.repo.RankAfter(ctx, projectID, after.Rank, itemID)
+		return after.Rank, upper, err
+	default:
+		lower, err := s.repo.RankBefore(ctx, projectID, before.Rank, itemID)
+		return lower, before.Rank, err
+	}
+}
+
+// maxRankAttempts bounds the retries when concurrent writes pick the same
+// rank.
+const maxRankAttempts = 5
+
+// withRank makes a rank between lower and upper ("" for an open end) and
+// calls write with it. If another item took that rank first, it tries
+// again with a rank between the taken one and upper.
+func withRank(lower, upper string, write func(r string) error) error {
+	for range maxRankAttempts {
+		r, err := rank.Between(lower, upper)
+		if err != nil {
+			return fmt.Errorf("rank between %q and %q: %w", lower, upper, err)
+		}
+		err = write(r)
+		if !errors.Is(err, ErrRankTaken) {
+			return err
+		}
+		lower = r
+	}
+	return fmt.Errorf("no free rank after %d attempts: %w", maxRankAttempts, ErrRankTaken)
 }

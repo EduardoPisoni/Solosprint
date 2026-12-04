@@ -98,11 +98,14 @@ type WorkItem struct {
 	ParentID    *bson.ObjectID  `bson:"parentId"`
 	Ancestors   []bson.ObjectID `bson:"ancestors"`
 	ColumnID    bson.ObjectID   `bson:"columnId"`
-	Estimate    *float64        `bson:"estimate"`
-	Version     int64           `bson:"version"`
-	CreatedAt   time.Time       `bson:"createdAt"`
-	UpdatedAt   time.Time       `bson:"updatedAt"`
-	CompletedAt *time.Time      `bson:"completedAt"`
+	// Rank orders items in every list: backlog, children, board columns.
+	// It is a fractional key (package rank), unique within a project.
+	Rank        string     `bson:"rank"`
+	Estimate    *float64   `bson:"estimate"`
+	Version     int64      `bson:"version"`
+	CreatedAt   time.Time  `bson:"createdAt"`
+	UpdatedAt   time.Time  `bson:"updatedAt"`
+	CompletedAt *time.Time `bson:"completedAt"`
 
 	// Key is the readable id, such as LIFE-42. It is derived from the
 	// project key and the number, not stored.

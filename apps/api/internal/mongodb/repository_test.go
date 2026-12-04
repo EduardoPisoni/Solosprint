@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 )
@@ -106,5 +108,111 @@ func TestUpdateProjectKeepsItemCounter(t *testing.T) {
 
 	if _, err := store.NextItemNumber(ctx, bson.NewObjectID()); !errors.Is(err, board.ErrNotFound) {
 		t.Fatalf("NextItemNumber on missing project = %v, want ErrNotFound", err)
+	}
+}
+
+// Two items of a project cannot share a rank; items of different
+// projects can.
+func TestRankIsUniquePerProject(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	pid := bson.NewObjectID()
+	item := func(number int64, r string) *board.WorkItem {
+		return &board.WorkItem{
+			ID: bson.NewObjectID(), ProjectID: pid, Number: number, Title: "x",
+			Ancestors: []bson.ObjectID{}, Rank: r, Version: 1,
+		}
+	}
+	a, b := item(1, "a0"), item(2, "a1")
+	for _, it := range []*board.WorkItem{a, b} {
+		if err := store.InsertItem(ctx, it); err != nil {
+			t.Fatalf("InsertItem: %v", err)
+		}
+	}
+
+	if err := store.InsertItem(ctx, item(3, "a0")); !errors.Is(err, board.ErrRankTaken) {
+		t.Fatalf("insert with a taken rank = %v, want ErrRankTaken", err)
+	}
+	b.Rank, b.Version = "a0", 2
+	if err := store.UpdateItem(ctx, b, 1); !errors.Is(err, board.ErrRankTaken) {
+		t.Fatalf("update to a taken rank = %v, want ErrRankTaken", err)
+	}
+	other := item(1, "a0")
+	other.ProjectID = bson.NewObjectID()
+	if err := store.InsertItem(ctx, other); err != nil {
+		t.Fatalf("same rank in another project: %v", err)
+	}
+
+	// Neighbour lookups skip the excluded item.
+	if r, err := store.LastRank(ctx, pid); err != nil || r != "a1" {
+		t.Fatalf("LastRank = %q, %v; want a1", r, err)
+	}
+	if r, err := store.RankAfter(ctx, pid, "a0", b.ID); err != nil || r != "" {
+		t.Fatalf("RankAfter excluding the next item = %q, %v; want none", r, err)
+	}
+	if r, err := store.RankBefore(ctx, pid, "a1", bson.NewObjectID()); err != nil || r != "a0" {
+		t.Fatalf("RankBefore = %q, %v; want a0", r, err)
+	}
+}
+
+// Items stored before ranks existed get ranks in number order at startup,
+// and the indexes of that time are replaced.
+func TestEnsureIndexesBackfillsRanks(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	// Back to the state of an older version: its indexes, items without rank.
+	if err := store.items().Indexes().DropAll(ctx); err != nil {
+		t.Fatalf("DropAll: %v", err)
+	}
+	if _, err := store.items().Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "number", Value: 1}}},
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "columnId", Value: 1}}},
+	}); err != nil {
+		t.Fatalf("create old indexes: %v", err)
+	}
+	p1, p2 := bson.NewObjectID(), bson.NewObjectID()
+	for _, doc := range []bson.D{
+		{{Key: "projectId", Value: p1}, {Key: "number", Value: int64(2)}},
+		{{Key: "projectId", Value: p2}, {Key: "number", Value: int64(1)}},
+		{{Key: "projectId", Value: p1}, {Key: "number", Value: int64(1)}},
+		{{Key: "projectId", Value: p1}, {Key: "number", Value: int64(3)}},
+	} {
+		if _, err := store.items().InsertOne(ctx, doc); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+
+	if err := store.EnsureIndexes(ctx); err != nil {
+		t.Fatalf("EnsureIndexes: %v", err)
+	}
+
+	items, err := store.ListItems(ctx, p1, board.ItemFilter{})
+	if err != nil {
+		t.Fatalf("ListItems: %v", err)
+	}
+	var numbers []int64
+	for _, it := range items {
+		if it.Rank == "" {
+			t.Fatalf("item %d has no rank", it.Number)
+		}
+		numbers = append(numbers, it.Number)
+	}
+	if !slices.Equal(numbers, []int64{1, 2, 3}) {
+		t.Fatalf("order by rank = %v, want number order", numbers)
+	}
+	if r, err := store.LastRank(ctx, p2); err != nil || r != "a0" {
+		t.Fatalf("other project's rank = %q, %v; want a0, ranked on its own", r, err)
+	}
+
+	specs, err := store.items().Indexes().ListSpecifications(ctx)
+	if err != nil {
+		t.Fatalf("ListSpecifications: %v", err)
+	}
+	for _, s := range specs {
+		if slices.Contains(obsoleteItemIndexes, s.Name) {
+			t.Errorf("obsolete index %s still exists", s.Name)
+		}
 	}
 }

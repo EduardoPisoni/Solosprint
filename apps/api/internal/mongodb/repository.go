@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/rank"
 )
 
 // Collection names (ADR-0003).
@@ -18,14 +20,23 @@ const (
 	workItemsCollection = "work_items"
 )
 
+// rankIndex is the unique index on item ranks. Its name lets a duplicate
+// key error on it be told from one on another index.
+const rankIndex = "projectId_rank_unique"
+
+// obsoleteItemIndexes were created by earlier versions, before items were
+// ordered by rank. The rank indexes below replace them.
+var obsoleteItemIndexes = []string{"projectId_1_parentId_1_number_1", "projectId_1_columnId_1"}
+
 // Store implements board.Repository.
 var _ board.Repository = (*Store)(nil)
 
 func (s *Store) projects() *mongo.Collection { return s.db.Collection(projectsCollection) }
 func (s *Store) items() *mongo.Collection    { return s.db.Collection(workItemsCollection) }
 
-// EnsureIndexes creates the indexes the queries rely on. It is idempotent
-// and runs at startup.
+// EnsureIndexes creates the indexes the queries rely on, first giving a
+// rank to items stored before ranks existed. It is idempotent and runs at
+// startup.
 func (s *Store) EnsureIndexes(ctx context.Context) error {
 	if _, err := s.projects().Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "key", Value: 1}}, Options: options.Index().SetUnique(true)},
@@ -33,14 +44,72 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return fmt.Errorf("create %s indexes: %w", projectsCollection, err)
 	}
 
-	// Children are ordered by number until ranks arrive with drag and drop.
+	if err := s.backfillRanks(ctx); err != nil {
+		return fmt.Errorf("backfill ranks: %w", err)
+	}
+	for _, name := range obsoleteItemIndexes {
+		if err := s.items().Indexes().DropOne(ctx, name); err != nil && !alreadyGone(err) {
+			return fmt.Errorf("drop index %s: %w", name, err)
+		}
+	}
+
 	if _, err := s.items().Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "number", Value: 1}}, Options: options.Index().SetUnique(true)},
-		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "number", Value: 1}}},
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "rank", Value: 1}}, Options: options.Index().SetUnique(true).SetName(rankIndex)},
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "rank", Value: 1}}},
 		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "ancestors", Value: 1}}},
-		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "columnId", Value: 1}}},
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "columnId", Value: 1}, {Key: "rank", Value: 1}}},
 	}); err != nil {
 		return fmt.Errorf("create %s indexes: %w", workItemsCollection, err)
+	}
+	return nil
+}
+
+// alreadyGone reports whether dropping an index failed only because there
+// was nothing to drop: no collection yet (code 26) or no such index (27).
+func alreadyGone(err error) bool {
+	var cmdErr mongo.CommandError
+	return errors.As(err, &cmdErr) && (cmdErr.Code == 26 || cmdErr.Code == 27)
+}
+
+// backfillRanks gives items without a rank one after the project's last,
+// in item number order, so data from before ranks keeps its order. The
+// version is left alone: no client could have seen a rank to conflict
+// with.
+func (s *Store) backfillRanks(ctx context.Context) error {
+	cur, err := s.items().Find(ctx,
+		bson.D{{Key: "rank", Value: bson.D{{Key: "$exists", Value: false}}}},
+		options.Find().
+			SetSort(bson.D{{Key: "projectId", Value: 1}, {Key: "number", Value: 1}}).
+			SetProjection(bson.D{{Key: "projectId", Value: 1}}),
+	)
+	if err != nil {
+		return err
+	}
+	var missing []struct {
+		ID        bson.ObjectID `bson:"_id"`
+		ProjectID bson.ObjectID `bson:"projectId"`
+	}
+	if err := cur.All(ctx, &missing); err != nil {
+		return err
+	}
+
+	last := map[bson.ObjectID]string{}
+	for _, it := range missing {
+		prev, ok := last[it.ProjectID]
+		if !ok {
+			if prev, err = s.LastRank(ctx, it.ProjectID); err != nil {
+				return err
+			}
+		}
+		r, err := rank.Between(prev, "")
+		if err != nil {
+			return err
+		}
+		if _, err := s.items().UpdateByID(ctx, it.ID, bson.D{{Key: "$set", Value: bson.D{{Key: "rank", Value: r}}}}); err != nil {
+			return err
+		}
+		last[it.ProjectID] = r
 	}
 	return nil
 }
@@ -130,6 +199,15 @@ func (s *Store) NextItemNumber(ctx context.Context, projectID bson.ObjectID) (in
 // InsertItem stores a new work item.
 func (s *Store) InsertItem(ctx context.Context, item *board.WorkItem) error {
 	_, err := s.items().InsertOne(ctx, item)
+	return rankError(err)
+}
+
+// rankError turns a duplicate key error on the rank index into
+// board.ErrRankTaken.
+func rankError(err error) error {
+	if mongo.IsDuplicateKeyError(err) && strings.Contains(err.Error(), rankIndex) {
+		return board.ErrRankTaken
+	}
 	return err
 }
 
@@ -146,7 +224,7 @@ func (s *Store) GetItem(ctx context.Context, projectID, id bson.ObjectID) (*boar
 	return &item, nil
 }
 
-// ListItems returns a project's items matching f, ordered by number.
+// ListItems returns a project's items matching f, ordered by rank.
 func (s *Store) ListItems(ctx context.Context, projectID bson.ObjectID, f board.ItemFilter) ([]board.WorkItem, error) {
 	filter := bson.D{{Key: "projectId", Value: projectID}}
 	switch {
@@ -162,7 +240,7 @@ func (s *Store) ListItems(ctx context.Context, projectID bson.ObjectID, f board.
 		filter = append(filter, bson.E{Key: "level", Value: *f.Level})
 	}
 
-	cur, err := s.items().Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "number", Value: 1}}))
+	cur, err := s.items().Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "rank", Value: 1}}))
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +260,7 @@ func (s *Store) UpdateItem(ctx context.Context, item *board.WorkItem, expectedVe
 			{Key: "title", Value: item.Title},
 			{Key: "description", Value: item.Description},
 			{Key: "columnId", Value: item.ColumnID},
+			{Key: "rank", Value: item.Rank},
 			{Key: "estimate", Value: item.Estimate},
 			{Key: "completedAt", Value: item.CompletedAt},
 			{Key: "version", Value: item.Version},
@@ -189,12 +268,53 @@ func (s *Store) UpdateItem(ctx context.Context, item *board.WorkItem, expectedVe
 		}}},
 	)
 	if err != nil {
-		return err
+		return rankError(err)
 	}
 	if res.MatchedCount == 0 {
 		return board.ErrVersionConflict
 	}
 	return nil
+}
+
+// LastRank returns the highest rank in the project, or "" without items.
+func (s *Store) LastRank(ctx context.Context, projectID bson.ObjectID) (string, error) {
+	return s.findRank(ctx, bson.D{{Key: "projectId", Value: projectID}}, -1)
+}
+
+// RankAfter returns the lowest rank above r among the project's items
+// other than exclude, or "".
+func (s *Store) RankAfter(ctx context.Context, projectID bson.ObjectID, r string, exclude bson.ObjectID) (string, error) {
+	return s.findRank(ctx, bson.D{
+		{Key: "projectId", Value: projectID},
+		{Key: "rank", Value: bson.D{{Key: "$gt", Value: r}}},
+		{Key: "_id", Value: bson.D{{Key: "$ne", Value: exclude}}},
+	}, 1)
+}
+
+// RankBefore returns the highest rank below r among the project's items
+// other than exclude, or "".
+func (s *Store) RankBefore(ctx context.Context, projectID bson.ObjectID, r string, exclude bson.ObjectID) (string, error) {
+	return s.findRank(ctx, bson.D{
+		{Key: "projectId", Value: projectID},
+		{Key: "rank", Value: bson.D{{Key: "$lt", Value: r}}},
+		{Key: "_id", Value: bson.D{{Key: "$ne", Value: exclude}}},
+	}, -1)
+}
+
+// findRank returns the rank of the first item matching filter in rank
+// order (dir 1 ascending, -1 descending), or "" when none matches.
+func (s *Store) findRank(ctx context.Context, filter bson.D, dir int) (string, error) {
+	var out struct {
+		Rank string `bson:"rank"`
+	}
+	err := s.items().FindOne(ctx, filter, options.FindOne().
+		SetSort(bson.D{{Key: "rank", Value: dir}}).
+		SetProjection(bson.D{{Key: "rank", Value: 1}}),
+	).Decode(&out)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return "", nil
+	}
+	return out.Rank, err
 }
 
 // CountItemsInColumns counts a project's items in any of the columns.
