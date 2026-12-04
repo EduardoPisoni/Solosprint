@@ -20,9 +20,49 @@ pnpm dev        # http://localhost:3000
 | `pnpm dev`       | Dev server with Turbopack                             |
 | `pnpm build`     | Production build                                      |
 | `pnpm lint`      | ESLint                                                |
+| `pnpm test`      | Unit tests (Vitest)                                   |
 | `pnpm typecheck` | Generates Next route types, then runs `tsc --noEmit`  |
 | `pnpm gen:api`   | Regenerates `src/lib/api/schema.d.ts` from the contract |
 | `pnpm gen:tokens`| Regenerates `src/styles/tokens.css` from `design/tokens.json` |
+
+## Talking to the API
+
+The browser calls `/api/*` on the web app's own origin; `next.config.ts`
+rewrites it to the Go API at `API_URL` (default `http://localhost:8080`,
+see `.env.example`). The API needs no CORS, and its URL is read at build
+time.
+
+Use the typed client and wrap each call in `unwrap`, which returns the body
+or throws an `ApiError` carrying the RFC 9457 problem:
+
+```ts
+import { api, ifMatch, unwrap } from "@/lib/api";
+
+const { projects } = await unwrap(api.GET("/projects"));
+
+await unwrap(
+  api.PATCH("/projects/{projectId}/items/{itemId}", {
+    params: { path: { projectId, itemId }, header: { "If-Match": ifMatch(item.version) } },
+    body: { title: "Book the dentist" },
+  }),
+);
+```
+
+- Writes need `If-Match`; `ifMatch(version)` builds it from the `version`
+  in the body.
+- `error.isStale` (409 or 412) means the data on screen is out of date:
+  reload it. `error.fieldErrors` holds the invalid fields of a 422.
+- `errorMessage(error)` turns any error into text for the user.
+
+Data fetching uses TanStack Query (`app/providers.tsx`). Queries don't
+retry 4xx; mutations never retry, since a blind retry of a write would
+only hit 412.
+
+## UI components
+
+`src/components/ui`: `Button`, `Field` with `Input` and `Textarea`,
+`Dialog` (native `<dialog>`), `EmptyState`, `ErrorNotice` and `Spinner`,
+built on the design tokens.
 
 ## API types
 
@@ -48,5 +88,6 @@ instead of Tailwind's palette. Details and the full list:
 
 ## Planned
 
-- Board with drag and drop (`dnd-kit`)
+- Projects screen
 - Backlog tree with configurable level labels
+- Board with drag and drop (`dnd-kit`)
