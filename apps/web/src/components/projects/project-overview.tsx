@@ -1,73 +1,18 @@
 "use client";
 
-import Link from "next/link";
-import { use, useState } from "react";
 import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
-import { ApiError, type Schemas } from "@/lib/api";
-import { useProjectItems } from "@/lib/items/queries";
-import { isProjectId, percentDone, summarizeProject, useProject } from "@/lib/projects";
+import type { Schemas } from "@/lib/api";
+import { useProjectItems } from "@/lib/items";
+import { categoryLabel, percentDone, summarizeProject } from "@/lib/projects";
 import { cx } from "@/lib/cx";
-import { ProjectFormDialog } from "./project-form-dialog";
+import { useCurrentProject } from "./project-shell";
 
 type Project = Schemas["Project"];
 
-/** A project's home: what it is, and what it holds. */
-export function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params);
-  // A malformed id would only earn a 400; it is a project that does not exist.
-  return isProjectId(projectId) ? <ProjectView projectId={projectId} /> : <ProjectNotFound />;
-}
-
-function ProjectView({ projectId }: { projectId: string }) {
-  const project = useProject(projectId);
-  const [editing, setEditing] = useState(false);
-
-  if (project.isPending) {
-    return (
-      <div className="flex justify-center py-12 text-ink-muted">
-        <Spinner label="Loading project" className="size-6" />
-      </div>
-    );
-  }
-  if (project.isError) {
-    if (project.error instanceof ApiError && project.error.status === 404) return <ProjectNotFound />;
-    return (
-      <div className="flex flex-col gap-6">
-        <BackLink />
-        <ErrorNotice
-          error={project.error}
-          action={
-            <Button size="sm" onClick={() => project.refetch()} pending={project.isFetching}>
-              Try again
-            </Button>
-          }
-        />
-      </div>
-    );
-  }
-
-  const p = project.data;
-  return (
-    <div className="flex flex-col gap-8">
-      <title>{`${p.key} · ${p.name} · Solosprint`}</title>
-      <header className="flex flex-col gap-3">
-        <BackLink />
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="w-fit rounded-pill bg-brand-soft px-2 py-0.5 font-mono text-code text-brand-ink">
-              {p.key}
-            </span>
-            <h1 className="font-display text-title text-ink wrap-break-word">{p.name}</h1>
-          </div>
-          <Button onClick={() => setEditing(true)}>Edit project</Button>
-        </div>
-      </header>
-
-      <Overview project={p} />
-
-      <ProjectFormDialog open={editing} onClose={() => setEditing(false)} project={p} />
-    </div>
-  );
+/** A project at a glance: progress, and items per level and per column. */
+export function ProjectOverview() {
+  const project = useCurrentProject();
+  return project && <Overview project={project} />;
 }
 
 function Overview({ project }: { project: Project }) {
@@ -171,41 +116,6 @@ function Overview({ project }: { project: Project }) {
           </ol>
         </section>
       </div>
-    </div>
-  );
-}
-
-const categoryLabel: Record<Schemas["Category"], string> = {
-  todo: "To do",
-  in_progress: "In progress",
-  done: "Done",
-};
-
-function BackLink() {
-  return (
-    <Link href="/" className="w-fit rounded-sm text-small text-ink-muted hover:text-ink">
-      ← Projects
-    </Link>
-  );
-}
-
-function ProjectNotFound() {
-  return (
-    <div className="flex flex-col gap-6">
-      <title>Project not found · Solosprint</title>
-      <BackLink />
-      <EmptyState
-        title="Project not found"
-        description="It may have been deleted, or the link is wrong."
-        action={
-          <Link
-            href="/"
-            className="inline-flex h-10 items-center rounded-md bg-brand px-4 text-body font-medium text-on-brand hover:brightness-95"
-          >
-            See all projects
-          </Link>
-        }
-      />
     </div>
   );
 }

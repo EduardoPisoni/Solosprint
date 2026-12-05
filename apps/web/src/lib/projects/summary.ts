@@ -45,6 +45,13 @@ export function percentDone({ total, done }: Pick<ProjectSummary, "total" | "don
   return total === 0 ? 0 : Math.round((done / total) * 100);
 }
 
+/** How a column category reads in the UI. */
+export const categoryLabel: Record<Schemas["Category"], string> = {
+  todo: "To do",
+  in_progress: "In progress",
+  done: "Done",
+};
+
 /** API ids are 24 hex characters; anything else cannot be a project. */
 export function isProjectId(value: string): boolean {
   return /^[0-9a-f]{24}$/.test(value);

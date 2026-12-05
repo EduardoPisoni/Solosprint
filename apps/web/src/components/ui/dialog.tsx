@@ -37,7 +37,11 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClose={(e) => {
+        // The close event is queued: if the dialog was opened again before it
+        // fired, it belongs to the previous opening and must not close this one.
+        if (!e.currentTarget.open) onClose();
+      }}
       onClick={(e) => {
         // A click on the dialog element itself, not its content, is the backdrop.
         if (e.target === e.currentTarget) onClose();
