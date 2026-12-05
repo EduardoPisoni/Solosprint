@@ -90,6 +90,8 @@ instead of Tailwind's palette. Details and the full list:
 
 - `/`: projects. List, create (name, key, level labels) and edit name and
   level labels. Data and form logic live in `src/lib/projects`.
+- `/projects/[projectId]`: a project's overview. Progress, items per level
+  and per board column (with WIP limits), and editing.
 
 ## Planned
 

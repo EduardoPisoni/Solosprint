@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
 import type { Schemas } from "@/lib/api";
@@ -80,17 +81,20 @@ export function ProjectsScreen() {
 
 function ProjectCard({ project, onEdit }: { project: Project; onEdit: () => void }) {
   return (
-    <article className="flex h-full flex-col gap-4 rounded-lg border border-line bg-surface-raised p-5">
+    // The whole card opens the project: the title link stretches over it, and Edit sits above that.
+    <article className="relative flex h-full flex-col gap-4 rounded-lg border border-line bg-surface-raised p-5 transition-colors duration-[120ms] hover:border-line-strong">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="w-fit rounded-pill bg-brand-soft px-2 py-0.5 font-mono text-code text-brand-ink">
             {project.key}
           </span>
           <h2 className="truncate font-display text-heading text-ink" title={project.name}>
-            {project.name}
+            <Link href={`/projects/${project.id}`} className="rounded-sm after:absolute after:inset-0 after:content-['']">
+              {project.name}
+            </Link>
           </h2>
         </div>
-        <Button size="sm" variant="ghost" onClick={onEdit} aria-label={`Edit ${project.name}`}>
+        <Button size="sm" variant="ghost" className="relative z-10" onClick={onEdit} aria-label={`Edit ${project.name}`}>
           Edit
         </Button>
       </div>
