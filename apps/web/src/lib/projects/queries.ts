@@ -19,6 +19,21 @@ export function useProjects() {
   });
 }
 
+/**
+ * One project. Opened from the list, it shows the list's copy at once and
+ * refreshes in the background.
+ */
+export function useProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: projectKeys.detail(projectId),
+    queryFn: () => unwrap(api.GET("/projects/{projectId}", { params: { path: { projectId } } })),
+    initialData: () =>
+      queryClient.getQueryData<Project[]>(projectKeys.list())?.find((p) => p.id === projectId),
+    initialDataUpdatedAt: () => queryClient.getQueryState(projectKeys.list())?.dataUpdatedAt,
+  });
+}
+
 /** Puts a project the API just returned into the list, keeping key order. */
 function storeProject(list: Project[] | undefined, project: Project): Project[] | undefined {
   if (!list) return list;
