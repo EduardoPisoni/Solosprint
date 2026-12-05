@@ -98,8 +98,11 @@ instead of Tailwind's palette. Details and the full list:
   Create items at any level or under a parent, edit them (including moving
   the subtree to a new parent), reorder among siblings, delete with the
   subtree. Tree and form logic live in `src/lib/items`.
+  Drag a row by its handle (dnd-kit) to reorder it; drag it sideways to
+  change its parent. The drop always respects the level rule (a parent sits
+  higher than its child) and shows at once, before the API answers. The
+  drop logic is in `src/lib/items/dnd.ts`.
 
 ## Planned
 
-- Drag and drop in the backlog (`dnd-kit`)
 - Board with drag and drop (`dnd-kit`)
