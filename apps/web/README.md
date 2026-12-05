@@ -86,8 +86,12 @@ Colours, type, radius and fonts come from
 instead of Tailwind's palette. Details and the full list:
 [`design/README.md`](../../design/README.md).
 
+## Screens
+
+- `/`: projects. List, create (name, key, level labels) and edit name and
+  level labels. Data and form logic live in `src/lib/projects`.
+
 ## Planned
 
-- Projects screen
 - Backlog tree with configurable level labels
 - Board with drag and drop (`dnd-kit`)

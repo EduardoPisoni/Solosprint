@@ -1,18 +1,22 @@
 import { ApiStatus } from "@/components/api-status";
 import { LogoMark } from "@/components/logo";
+import { ProjectsScreen } from "@/components/projects/projects-screen";
 
 export default function Home() {
   return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-      <LogoMark className="size-16 text-brand" />
-      <h1 className="font-display text-title text-ink">Solosprint</h1>
-      <p className="max-w-md text-body text-ink-muted">
-        Agile tooling, for a team of one.
-      </p>
-      <p className="rounded-pill bg-brand-soft px-3 py-1 font-mono text-code text-brand-ink">
-        The board is on its way
-      </p>
-      <ApiStatus />
-    </main>
+    <div className="flex flex-1 flex-col">
+      <header className="border-b border-line">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-3">
+          <span className="flex items-center gap-2">
+            <LogoMark className="size-7 text-brand" />
+            <span className="font-display text-heading text-ink">Solosprint</span>
+          </span>
+          <ApiStatus />
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10">
+        <ProjectsScreen />
+      </main>
+    </div>
   );
 }
