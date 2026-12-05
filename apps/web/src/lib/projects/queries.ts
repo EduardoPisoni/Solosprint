@@ -23,9 +23,10 @@ export function useProjects() {
  * One project. Opened from the list, it shows the list's copy at once and
  * refreshes in the background.
  */
-export function useProject(projectId: string) {
+export function useProject(projectId: string, { enabled = true }: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
   return useQuery({
+    enabled,
     queryKey: projectKeys.detail(projectId),
     queryFn: () => unwrap(api.GET("/projects/{projectId}", { params: { path: { projectId } } })),
     initialData: () =>
