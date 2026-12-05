@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ifMatch, unwrap, type Schemas } from "@/lib/api";
+import { applyMove } from "./dnd";
 
 type WorkItem = Schemas["WorkItem"];
 
@@ -67,6 +68,31 @@ export function useDeleteItem(projectId: string) {
         }),
       ),
     onSuccess: refresh,
+  });
+}
+
+/**
+ * Moves an item (new parent, new place among siblings, or both). The list
+ * shows the move at once; the fresh read afterwards brings the real ranks
+ * and versions, and puts the item back if the API refused the move.
+ */
+export function useMoveItem(projectId: string) {
+  const queryClient = useQueryClient();
+  const key = itemKeys.project(projectId);
+  return useMutation({
+    mutationFn: ({ item, body }: { item: WorkItem; body: Schemas["UpdateItem"] }) =>
+      unwrap(
+        api.PATCH("/projects/{projectId}/items/{itemId}", {
+          params: { path: { projectId, itemId: item.id }, header: { "If-Match": ifMatch(item.version) } },
+          body,
+        }),
+      ),
+    onMutate: async ({ item, body }) => {
+      // A read in flight would land after this and undo the move on screen.
+      await queryClient.cancelQueries({ queryKey: key });
+      queryClient.setQueryData<WorkItem[]>(key, (items) => items && applyMove(items, item.id, body));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
   });
 }
 

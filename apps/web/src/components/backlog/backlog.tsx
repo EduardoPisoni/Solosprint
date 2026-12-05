@@ -1,6 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type DragMoveEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useId, useMemo, useState } from "react";
 import { useCurrentProject } from "@/components/projects/project-shell";
 import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
 import { ApiError, type Schemas } from "@/lib/api";
@@ -8,11 +23,14 @@ import { cx } from "@/lib/cx";
 import {
   LAST_LEVEL,
   buildTree,
+  dropBody,
   movePosition,
   parentIds,
+  projectDrop,
+  rowsWhileDragging,
+  useMoveItem,
   useProjectItems,
   useReloadItems,
-  useUpdateItem,
   visibleRows,
   type TreeRow,
 } from "@/lib/items";
@@ -122,14 +140,33 @@ function Dialogs({
   );
 }
 
+/** Width of one level of indentation, in pixels: 1.5rem. A drag this far sideways changes the depth by one. */
+const INDENT_PX = 24;
+
 function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[]; onOpen: (open: Open) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const rows = useMemo(() => visibleRows(buildTree(items), collapsed), [items, collapsed]);
   const withChildren = useMemo(() => parentIds(items), [items]);
 
-  const move = useUpdateItem(project.id);
+  const move = useMoveItem(project.id);
   const reload = useReloadItems(project.id);
   const [moveError, setMoveError] = useState<unknown>(null);
+
+  // The drag in progress: the row, the row it is over, and how far sideways it went.
+  const [drag, setDrag] = useState<{ activeId: string; overId: string; offsetX: number } | null>(null);
+  const dragRows = useMemo(() => (drag ? rowsWhileDragging(rows, drag.activeId) : rows), [rows, drag]);
+  const lastChildOf = (parentId: string) => items.findLast((i) => i.parentId === parentId)?.id;
+  const projection = drag
+    ? projectDrop(dragRows, drag.activeId, drag.overId, drag.offsetX, INDENT_PX, lastChildOf)
+    : null;
+
+  // A stable id keeps dnd-kit's accessibility ids the same on server and client.
+  const dndId = useId();
+  const sensors = useSensors(
+    // A few pixels of movement before a drag starts, so a click on the handle stays a click.
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   function toggle(id: string) {
     setCollapsed((current) => {
@@ -140,12 +177,48 @@ function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[];
     });
   }
 
+  function send(item: WorkItem, body: Schemas["UpdateItem"]) {
+    setMoveError(null);
+    move.mutate({ item, body }, { onError: setMoveError });
+  }
+
   function onMove(row: TreeRow, direction: "up" | "down") {
     const position = movePosition(row, direction);
-    if (!position) return;
-    setMoveError(null);
-    move.mutate({ item: row.item, body: { position } }, { onError: setMoveError });
+    if (position) send(row.item, { position });
   }
+
+  function onDragStart({ active }: DragStartEvent) {
+    setDrag({ activeId: String(active.id), overId: String(active.id), offsetX: 0 });
+  }
+  function onDragMove({ delta }: DragMoveEvent) {
+    setDrag((d) => d && { ...d, offsetX: delta.x });
+  }
+  function onDragOver({ over }: DragOverEvent) {
+    setDrag((d) => d && over && { ...d, overId: String(over.id) });
+  }
+  function onDragEnd({ over }: DragEndEvent) {
+    const row = drag && rows.find((r) => r.item.id === drag.activeId);
+    const body = row && over && projection && dropBody(row.item, projection, row);
+    setDrag(null);
+    if (!row || !body) return;
+    // Show the item where it landed, even under a collapsed parent.
+    if (projection?.parentId && collapsed.has(projection.parentId)) toggle(projection.parentId);
+    send(row.item, body);
+  }
+
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const keyOf = (id: string | number) => byId.get(String(id))?.key ?? "item";
+  const placeOf = (): string => {
+    if (!projection) return "";
+    const parent = projection.parentId ? byId.get(projection.parentId) : undefined;
+    return parent ? ` under ${parent.key}` : " at the top level";
+  };
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${keyOf(active.id)}.`,
+    onDragOver: ({ active, over }) => (over ? `${keyOf(active.id)} is over ${keyOf(over.id)}${placeOf()}.` : ""),
+    onDragEnd: ({ active, over }) => (over ? `${keyOf(active.id)} dropped${placeOf()}.` : `${keyOf(active.id)} dropped.`),
+    onDragCancel: ({ active }) => `Moving ${keyOf(active.id)} was cancelled.`,
+  };
 
   const columns = new Map(project.columns.map((c) => [c.id, c]));
   const stale = moveError instanceof ApiError && (moveError.isStale || moveError.status === 404);
@@ -155,6 +228,7 @@ function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[];
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-small text-ink-muted">
           {items.length} {items.length === 1 ? "item" : "items"}
+          <span className="hidden sm:inline"> · Drag ⠿ to reorder; drag sideways to change the parent.</span>
         </p>
         {withChildren.size > 0 && (
           <div className="flex gap-1">
@@ -181,37 +255,53 @@ function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[];
         />
       )}
 
-      <ol className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface-raised">
-        {rows.map((row) => {
-          const column = columns.get(row.item.columnId);
-          return (
-            <ItemRow
-              key={row.item.id}
-              row={row}
-              levelLabel={project.levels[row.item.level]}
-              childLabel={row.item.level < LAST_LEVEL ? project.levels[row.item.level + 1] : undefined}
-              column={column}
-              moving={move.isPending && move.variables?.item.id === row.item.id}
-              busy={move.isPending}
-              onToggle={() => toggle(row.item.id)}
-              onEdit={() => onOpen({ kind: "edit", id: row.item.id })}
-              onAddChild={() => onOpen({ kind: "create", parentId: row.item.id })}
-              onDelete={() => onOpen({ kind: "delete", id: row.item.id })}
-              onMove={(direction) => onMove(row, direction)}
-            />
-          );
-        })}
-      </ol>
+      <DndContext
+        id={dndId}
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        accessibility={{ announcements }}
+        onDragStart={onDragStart}
+        onDragMove={onDragMove}
+        onDragOver={onDragOver}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => setDrag(null)}
+      >
+        <SortableContext items={dragRows.map((r) => r.item.id)} strategy={verticalListSortingStrategy}>
+          <ol className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface-raised">
+            {dragRows.map((row) => {
+              const active = drag?.activeId === row.item.id;
+              return (
+                <ItemRow
+                  key={row.item.id}
+                  row={row}
+                  depth={active && projection ? projection.depth : row.depth}
+                  dragging={active}
+                  levelLabel={project.levels[row.item.level]}
+                  childLabel={row.item.level < LAST_LEVEL ? project.levels[row.item.level + 1] : undefined}
+                  column={columns.get(row.item.columnId)}
+                  busy={move.isPending}
+                  onToggle={() => toggle(row.item.id)}
+                  onEdit={() => onOpen({ kind: "edit", id: row.item.id })}
+                  onAddChild={() => onOpen({ kind: "create", parentId: row.item.id })}
+                  onDelete={() => onOpen({ kind: "delete", id: row.item.id })}
+                  onMove={(direction) => onMove(row, direction)}
+                />
+              );
+            })}
+          </ol>
+        </SortableContext>
+      </DndContext>
     </div>
   );
 }
 
 function ItemRow({
   row,
+  depth,
+  dragging,
   levelLabel,
   childLabel,
   column,
-  moving,
   busy,
   onToggle,
   onEdit,
@@ -220,11 +310,14 @@ function ItemRow({
   onMove,
 }: {
   row: TreeRow;
+  /** Depth to show the row at: where a drag would drop it, while it is dragged. */
+  depth: number;
+  dragging: boolean;
   levelLabel: string;
   /** Name of the level right below, when the item can have children. */
   childLabel?: string;
   column?: Schemas["Column"];
-  moving: boolean;
+  /** A move is on its way to the API: no other move until it is in. */
   busy: boolean;
   onToggle: () => void;
   onEdit: () => void;
@@ -232,15 +325,42 @@ function ItemRow({
   onDelete: () => void;
   onMove: (direction: "up" | "down") => void;
 }) {
-  const { item, depth, descendants, expanded } = row;
+  const { item, descendants, expanded } = row;
   const done = column?.category === "done";
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } = useSortable({
+    id: item.id,
+    disabled: busy,
+  });
 
   return (
     <li
-      className="group flex flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-3"
-      // Indent by depth; the toggle column keeps titles aligned at each level.
-      style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}
+      ref={setNodeRef}
+      className={cx(
+        "group flex flex-wrap items-center gap-x-3 gap-y-1 bg-surface-raised py-2 pr-3",
+        dragging && "relative z-10 rounded-md shadow-lg ring-1 ring-line-strong",
+      )}
+      style={{
+        // Indent by depth; the toggle column keeps titles aligned at each level.
+        paddingLeft: `${0.25 + depth * 1.5}rem`,
+        // Rows only move up and down; sideways movement is shown as depth.
+        transform: CSS.Translate.toString(transform && { ...transform, x: 0 }),
+        transition,
+      }}
     >
+      <button
+        type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        aria-label={`Drag ${item.key}`}
+        title={busy ? "Saving the last move" : `Drag ${item.key}`}
+        className={cx(
+          "flex size-6 touch-none items-center justify-center rounded-sm text-ink-muted hover:bg-surface hover:text-ink",
+          busy ? "cursor-wait opacity-30" : dragging ? "cursor-grabbing" : "cursor-grab",
+        )}
+      >
+        <span aria-hidden>⠿</span>
+      </button>
       <span className="flex w-6 justify-center">
         {descendants > 0 && (
           <button
@@ -281,7 +401,7 @@ function ItemRow({
         {item.title}
       </button>
 
-      {!expanded && descendants > 0 && (
+      {(dragging || !expanded) && descendants > 0 && (
         <span className="text-small text-ink-muted">+{descendants}</span>
       )}
       {item.estimate !== null && (
@@ -305,7 +425,6 @@ function ItemRow({
 
       {/* Shown on hover and on keyboard focus; always shown on touch screens. */}
       <span className="flex items-center gap-0.5 opacity-100 transition-opacity duration-[120ms] md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
-        {moving && <span className="sr-only">Moving</span>}
         {childLabel && (
           <RowAction label={`Add a ${childLabel.toLowerCase()} under ${item.key}`} onClick={onAddChild}>
             +
