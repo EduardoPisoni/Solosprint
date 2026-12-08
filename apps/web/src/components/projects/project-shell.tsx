@@ -96,6 +96,7 @@ function ProjectTabs({ projectId }: { projectId: string }) {
   const tabs = [
     { href: base, label: "Overview" },
     { href: `${base}/backlog`, label: "Backlog" },
+    { href: `${base}/sprints`, label: "Sprints" },
   ];
 
   return (

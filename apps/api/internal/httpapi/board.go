@@ -28,6 +28,8 @@ func (h *boardHandlers) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /projects/{projectId}/items/{itemId}", h.getItem)
 	mux.HandleFunc("PATCH /projects/{projectId}/items/{itemId}", h.updateItem)
 	mux.HandleFunc("DELETE /projects/{projectId}/items/{itemId}", h.deleteItem)
+
+	h.registerSprints(mux)
 }
 
 func (h *boardHandlers) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -134,6 +136,11 @@ func (h *boardHandlers) listItems(w http.ResponseWriter, r *http.Request) {
 	if s := q.Get("ancestorId"); s != "" {
 		f.AncestorID = queryID(bad, "ancestorId", s)
 	}
+	if s := q.Get("sprintId"); s == "none" {
+		f.BacklogOnly = true
+	} else if s != "" {
+		f.SprintID = queryID(bad, "sprintId", s)
+	}
 	if s := q.Get("level"); s != "" {
 		level, err := strconv.Atoi(s)
 		if err != nil || level < 0 || level >= board.LevelCount {
@@ -169,7 +176,7 @@ func (h *boardHandlers) createItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := map[string]string{}
-	ids := parseIDs(fields, map[string]*string{"parentId": req.ParentID, "columnId": req.ColumnID})
+	ids := parseIDs(fields, map[string]*string{"parentId": req.ParentID, "columnId": req.ColumnID, "sprintId": req.SprintID})
 	if len(fields) > 0 {
 		h.fail(w, r, &board.ValidationError{Fields: fields})
 		return
@@ -185,6 +192,7 @@ func (h *boardHandlers) createItem(w http.ResponseWriter, r *http.Request) {
 		Description: req.Description,
 		ParentID:    ids["parentId"],
 		ColumnID:    ids["columnId"],
+		SprintID:    ids["sprintId"],
 		Estimate:    req.Estimate,
 	})
 	if err != nil {
@@ -230,7 +238,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := map[string]string{}
-	rawIDs := map[string]*string{"columnId": req.ColumnID, "parentId": req.ParentID.Value}
+	rawIDs := map[string]*string{"columnId": req.ColumnID, "parentId": req.ParentID.Value, "sprintId": req.SprintID.Value}
 	if req.Position != nil {
 		rawIDs["position.afterId"] = req.Position.AfterID
 		rawIDs["position.beforeId"] = req.Position.BeforeID
@@ -250,6 +258,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		Description: req.Description,
 		ParentID:    board.Nullable[bson.ObjectID]{Set: req.ParentID.Set, Value: ids["parentId"]},
 		ColumnID:    ids["columnId"],
+		SprintID:    board.Nullable[bson.ObjectID]{Set: req.SprintID.Set, Value: ids["sprintId"]},
 		Estimate:    board.Nullable[float64]{Set: req.Estimate.Set, Value: req.Estimate.Value},
 		Position:    position,
 	})

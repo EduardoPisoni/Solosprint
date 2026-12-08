@@ -37,8 +37,8 @@ describe("createItemBody", () => {
 
   it("sends parent, estimate, description and column when given", () => {
     expect(
-      createItemBody({ level: 2, title: "Plan", description: "Notes", estimate: "2", parentId: "g", columnId: "c2" }),
-    ).toEqual({ level: 2, title: "Plan", description: "Notes", estimate: 2, parentId: "g", columnId: "c2" });
+      createItemBody({ level: 2, title: "Plan", description: "Notes", estimate: "2", parentId: "g", columnId: "c2", sprintId: "s1" }),
+    ).toEqual({ level: 2, title: "Plan", description: "Notes", estimate: 2, parentId: "g", columnId: "c2", sprintId: "s1" });
   });
 });
 
@@ -55,6 +55,12 @@ describe("updateItemBody", () => {
 
   it("sends parentId null to make the item a root", () => {
     expect(updateItemBody(item, { ...itemFormFrom(item), parentId: "" })).toEqual({ parentId: null });
+  });
+
+  it("plans into a sprint, and sends sprintId null to take the item out", () => {
+    expect(updateItemBody(item, { ...itemFormFrom(item), sprintId: "s1" })).toEqual({ sprintId: "s1" });
+    const planned = workItem({ id: "b", sprintId: "s1" });
+    expect(updateItemBody(planned, { ...itemFormFrom(planned), sprintId: "" })).toEqual({ sprintId: null });
   });
 
   it("sends a new column", () => {

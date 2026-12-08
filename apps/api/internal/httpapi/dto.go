@@ -59,6 +59,7 @@ type itemJSON struct {
 	ParentID    *string    `json:"parentId"`
 	Ancestors   []string   `json:"ancestors"`
 	ColumnID    string     `json:"columnId"`
+	SprintID    *string    `json:"sprintId"`
 	Rank        string     `json:"rank"`
 	Estimate    *float64   `json:"estimate"`
 	Version     int64      `json:"version"`
@@ -77,6 +78,11 @@ func toItemJSON(it *board.WorkItem) itemJSON {
 		s := it.ParentID.Hex()
 		parentID = &s
 	}
+	var sprintID *string
+	if it.SprintID != nil {
+		s := it.SprintID.Hex()
+		sprintID = &s
+	}
 	return itemJSON{
 		ID:          it.ID.Hex(),
 		ProjectID:   it.ProjectID.Hex(),
@@ -88,6 +94,7 @@ func toItemJSON(it *board.WorkItem) itemJSON {
 		ParentID:    parentID,
 		Ancestors:   ancestors,
 		ColumnID:    it.ColumnID.Hex(),
+		SprintID:    sprintID,
 		Rank:        it.Rank,
 		Estimate:    it.Estimate,
 		Version:     it.Version,
@@ -144,6 +151,7 @@ type createItemRequest struct {
 	Description string   `json:"description"`
 	ParentID    *string  `json:"parentId"`
 	ColumnID    *string  `json:"columnId"`
+	SprintID    *string  `json:"sprintId"`
 	Estimate    *float64 `json:"estimate"`
 }
 
@@ -152,6 +160,7 @@ type updateItemRequest struct {
 	Description *string           `json:"description"`
 	ParentID    nullable[string]  `json:"parentId"`
 	ColumnID    *string           `json:"columnId"`
+	SprintID    nullable[string]  `json:"sprintId"`
 	Estimate    nullable[float64] `json:"estimate"`
 	Position    *positionJSON     `json:"position"`
 }
@@ -180,4 +189,44 @@ func (n *nullable[T]) UnmarshalJSON(data []byte) error {
 	}
 	n.Value = &v
 	return nil
+}
+
+type sprintJSON struct {
+	ID        string    `json:"id"`
+	ProjectID string    `json:"projectId"`
+	Name      string    `json:"name"`
+	Goal      string    `json:"goal"`
+	StartDate string    `json:"startDate"`
+	EndDate   string    `json:"endDate"`
+	Version   int64     `json:"version"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+func toSprintJSON(sp *board.Sprint) sprintJSON {
+	return sprintJSON{
+		ID:        sp.ID.Hex(),
+		ProjectID: sp.ProjectID.Hex(),
+		Name:      sp.Name,
+		Goal:      sp.Goal,
+		StartDate: sp.StartDate,
+		EndDate:   sp.EndDate,
+		Version:   sp.Version,
+		CreatedAt: sp.CreatedAt,
+		UpdatedAt: sp.UpdatedAt,
+	}
+}
+
+type createSprintRequest struct {
+	Name      string `json:"name"`
+	Goal      string `json:"goal"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+}
+
+type updateSprintRequest struct {
+	Name      *string `json:"name"`
+	Goal      *string `json:"goal"`
+	StartDate *string `json:"startDate"`
+	EndDate   *string `json:"endDate"`
 }

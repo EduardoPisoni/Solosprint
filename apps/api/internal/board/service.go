@@ -55,6 +55,21 @@ type Repository interface {
 	RankAfter(ctx context.Context, projectID bson.ObjectID, r string, exclude bson.ObjectID) (string, error)
 	RankBefore(ctx context.Context, projectID bson.ObjectID, r string, exclude bson.ObjectID) (string, error)
 	CountItemsInColumns(ctx context.Context, projectID bson.ObjectID, columnIDs []bson.ObjectID) (int64, error)
+
+	InsertSprint(ctx context.Context, sp *Sprint) error
+	GetSprint(ctx context.Context, projectID, id bson.ObjectID) (*Sprint, error)
+	// ListSprints returns the project's sprints ordered by start date.
+	ListSprints(ctx context.Context, projectID bson.ObjectID) ([]Sprint, error)
+	// OverlappingSprint returns a sprint of the project other than
+	// exclude that shares a day with start..end (both included), or nil.
+	OverlappingSprint(ctx context.Context, projectID bson.ObjectID, start, end string, exclude bson.ObjectID) (*Sprint, error)
+	// UpdateSprint writes name, goal, dates, version and updatedAt of sp,
+	// if the stored version is still expectedVersion.
+	UpdateSprint(ctx context.Context, sp *Sprint, expectedVersion int64) error
+	// DeleteSprint deletes the sprint if the stored version is still
+	// expectedVersion and, in the same transaction, moves its items back
+	// to the backlog, bumping their versions and setting updatedAt to now.
+	DeleteSprint(ctx context.Context, projectID, id bson.ObjectID, expectedVersion int64, now time.Time) error
 }
 
 // Service applies the board rules on top of a Repository.
@@ -191,6 +206,7 @@ type NewItem struct {
 	Description string
 	ParentID    *bson.ObjectID
 	ColumnID    *bson.ObjectID
+	SprintID    *bson.ObjectID
 	Estimate    *float64
 }
 
@@ -216,6 +232,12 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 			fe.add("columnId", "is not a column of this project")
 		}
 		column = c
+	}
+
+	if in.SprintID != nil {
+		if err := s.sprintOfProject(ctx, fe, p.ID, *in.SprintID); err != nil {
+			return nil, err
+		}
 	}
 
 	ancestors := []bson.ObjectID{}
@@ -250,6 +272,7 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 		ParentID:    in.ParentID,
 		Ancestors:   ancestors,
 		ColumnID:    column.ID,
+		SprintID:    in.SprintID,
 		Estimate:    in.Estimate,
 		Version:     1,
 		CreatedAt:   now,
@@ -270,12 +293,15 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 }
 
 // ItemFilter narrows ListItems. Zero values do not filter. RootsOnly and
-// ParentID are exclusive; RootsOnly wins.
+// ParentID are exclusive; RootsOnly wins. So are BacklogOnly (items in no
+// sprint) and SprintID; BacklogOnly wins.
 type ItemFilter struct {
-	RootsOnly  bool
-	ParentID   *bson.ObjectID
-	AncestorID *bson.ObjectID
-	Level      *int
+	RootsOnly   bool
+	ParentID    *bson.ObjectID
+	AncestorID  *bson.ObjectID
+	Level       *int
+	BacklogOnly bool
+	SprintID    *bson.ObjectID
 }
 
 // ListItems returns items of one of the owner's projects, ordered by
@@ -325,12 +351,14 @@ type Position struct {
 }
 
 // ItemPatch lists the item fields to change; nil leaves a field as is.
-// ParentID set with a nil Value makes the item a root.
+// ParentID set with a nil Value makes the item a root; SprintID set with
+// a nil Value moves it back to the backlog.
 type ItemPatch struct {
 	Title       *string
 	Description *string
 	ParentID    Nullable[bson.ObjectID]
 	ColumnID    *bson.ObjectID
+	SprintID    Nullable[bson.ObjectID]
 	Estimate    Nullable[float64]
 	Position    *Position
 }
@@ -364,6 +392,14 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	if patch.Estimate.Set {
 		validateEstimate(fe, patch.Estimate.Value)
 		updated.Estimate = patch.Estimate.Value
+	}
+	if patch.SprintID.Set {
+		if id := patch.SprintID.Value; id != nil && !sameID(item.SprintID, id) {
+			if err := s.sprintOfProject(ctx, fe, p.ID, *id); err != nil {
+				return nil, err
+			}
+		}
+		updated.SprintID = patch.SprintID.Value
 	}
 	reparent := patch.ParentID.Set && !sameID(item.ParentID, patch.ParentID.Value)
 	if reparent {

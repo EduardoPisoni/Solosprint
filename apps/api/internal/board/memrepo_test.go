@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -14,13 +15,18 @@ import (
 type memRepo struct {
 	projects map[bson.ObjectID]*Project
 	items    map[bson.ObjectID]*WorkItem
+	sprints  map[bson.ObjectID]*Sprint
 	// beforeWrite, when set, runs before an item is stored; tests use it
 	// to act as a concurrent writer.
 	beforeWrite func(item *WorkItem)
 }
 
 func newMemRepo() *memRepo {
-	return &memRepo{projects: map[bson.ObjectID]*Project{}, items: map[bson.ObjectID]*WorkItem{}}
+	return &memRepo{
+		projects: map[bson.ObjectID]*Project{},
+		items:    map[bson.ObjectID]*WorkItem{},
+		sprints:  map[bson.ObjectID]*Sprint{},
+	}
 }
 
 func (m *memRepo) InsertProject(_ context.Context, p *Project) error {
@@ -187,4 +193,66 @@ func (m *memRepo) RankBefore(_ context.Context, projectID bson.ObjectID, r strin
 		}
 	}
 	return "", nil
+}
+
+func (m *memRepo) InsertSprint(_ context.Context, sp *Sprint) error {
+	c := *sp
+	m.sprints[sp.ID] = &c
+	return nil
+}
+
+func (m *memRepo) GetSprint(_ context.Context, projectID, id bson.ObjectID) (*Sprint, error) {
+	sp, ok := m.sprints[id]
+	if !ok || sp.ProjectID != projectID {
+		return nil, ErrNotFound
+	}
+	c := *sp
+	return &c, nil
+}
+
+func (m *memRepo) ListSprints(_ context.Context, projectID bson.ObjectID) ([]Sprint, error) {
+	out := []Sprint{}
+	for _, sp := range m.sprints {
+		if sp.ProjectID == projectID {
+			out = append(out, *sp)
+		}
+	}
+	slices.SortFunc(out, func(a, b Sprint) int { return strings.Compare(a.StartDate, b.StartDate) })
+	return out, nil
+}
+
+func (m *memRepo) OverlappingSprint(ctx context.Context, projectID bson.ObjectID, start, end string, exclude bson.ObjectID) (*Sprint, error) {
+	sprints, _ := m.ListSprints(ctx, projectID)
+	for _, sp := range sprints {
+		if sp.ID != exclude && sp.StartDate <= end && sp.EndDate >= start {
+			return &sp, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *memRepo) UpdateSprint(_ context.Context, sp *Sprint, expectedVersion int64) error {
+	stored, ok := m.sprints[sp.ID]
+	if !ok || stored.Version != expectedVersion {
+		return ErrVersionConflict
+	}
+	c := *sp
+	m.sprints[sp.ID] = &c
+	return nil
+}
+
+func (m *memRepo) DeleteSprint(_ context.Context, projectID, id bson.ObjectID, expectedVersion int64, now time.Time) error {
+	sp, ok := m.sprints[id]
+	if !ok || sp.ProjectID != projectID || sp.Version != expectedVersion {
+		return ErrVersionConflict
+	}
+	delete(m.sprints, id)
+	for _, it := range m.items {
+		if it.SprintID != nil && *it.SprintID == id {
+			it.SprintID = nil
+			it.Version++
+			it.UpdatedAt = now
+		}
+	}
+	return nil
 }

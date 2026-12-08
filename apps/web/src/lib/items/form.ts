@@ -17,12 +17,14 @@ export type ItemFormValues = {
   parentId: string;
   /** Empty for the project's first to-do column (create only). */
   columnId: string;
+  /** Empty for the backlog. */
+  sprintId: string;
 };
 
 export type ItemFormErrors = Record<string, string>;
 
-export function newItemForm(level: number, parentId = ""): ItemFormValues {
-  return { level, title: "", description: "", estimate: "", parentId, columnId: "" };
+export function newItemForm(level: number, parentId = "", sprintId = ""): ItemFormValues {
+  return { level, title: "", description: "", estimate: "", parentId, columnId: "", sprintId };
 }
 
 export function itemFormFrom(item: WorkItem): ItemFormValues {
@@ -33,6 +35,7 @@ export function itemFormFrom(item: WorkItem): ItemFormValues {
     estimate: item.estimate === null ? "" : String(item.estimate),
     parentId: item.parentId ?? "",
     columnId: item.columnId,
+    sprintId: item.sprintId ?? "",
   };
 }
 
@@ -63,6 +66,7 @@ export function createItemBody(values: ItemFormValues): Schemas["CreateItem"] {
   if (typeof estimate === "number") body.estimate = estimate;
   if (values.parentId) body.parentId = values.parentId;
   if (values.columnId) body.columnId = values.columnId;
+  if (values.sprintId) body.sprintId = values.sprintId;
   return body;
 }
 
@@ -77,5 +81,7 @@ export function updateItemBody(item: WorkItem, values: ItemFormValues): Schemas[
   const parentId = values.parentId || null;
   if (parentId !== item.parentId) body.parentId = parentId;
   if (values.columnId && values.columnId !== item.columnId) body.columnId = values.columnId;
+  const sprintId = values.sprintId || null;
+  if (sprintId !== item.sprintId) body.sprintId = sprintId;
   return Object.keys(body).length > 0 ? body : null;
 }

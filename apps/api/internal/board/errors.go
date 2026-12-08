@@ -2,6 +2,7 @@ package board
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -20,7 +21,23 @@ var (
 	// the project already holds the rank. The service retries with
 	// another rank, so callers of the service never see it.
 	ErrRankTaken = errors.New("rank already in use")
+	// ErrSprintOverlap is what an OverlapError matches with errors.Is.
+	ErrSprintOverlap = errors.New("sprints of a project may not overlap")
 )
+
+// OverlapError means a sprint's dates share a day with another sprint of
+// the project, named so the caller can show which.
+type OverlapError struct {
+	Sprint Sprint
+}
+
+func (e *OverlapError) Error() string {
+	return fmt.Sprintf("the dates overlap sprint %q (%s to %s); sprints of a project may not overlap",
+		e.Sprint.Name, e.Sprint.StartDate, e.Sprint.EndDate)
+}
+
+// Is makes errors.Is(err, ErrSprintOverlap) true for an OverlapError.
+func (e *OverlapError) Is(target error) bool { return target == ErrSprintOverlap }
 
 // ValidationError reports invalid input, keyed by field path such as
 // "title" or "columns[1].name".

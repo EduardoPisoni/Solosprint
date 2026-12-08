@@ -223,3 +223,28 @@ Implementing drag and drop settled two points the decision left open:
   project. When two concurrent writes pick the same rank, the unique index
   refuses the second and the API retries with another rank, so equal ranks
   never need a tiebreak.
+
+### 2026-12-08: sprint rules
+
+Implementing the sprints API settled the points the decision left to it:
+
+- **Any level can be planned.** `sprintId` is accepted at every level,
+  as the schema already allowed. How burndown avoids counting a parent and
+  its children twice is decided with burndown, which only reads data.
+- **Dates.** Both dates are included, so a one-week sprint runs Monday to
+  Sunday and the next one can start the following Monday. A sprint is 1 to
+  92 days long; the cap only catches typos such as a wrong year.
+- **No status in the API.** Planned, active or finished depends on which
+  day "today" is, which depends on the user's time zone, so clients work
+  it out from the dates.
+- **Deleting a sprint keeps its items.** They go back to the backlog in
+  the same transaction, and their versions go up so that a stale tab
+  cannot write the deleted sprint back.
+- **Checks without a transaction.** Overlap, and that an item's sprint
+  exists, are checked before the write, so two concurrent requests could
+  slip past them. With one user per account the window is a double click;
+  if it matters later, sprint writes can bump a field of the project to
+  serialize them.
+- **One more index.** `{ projectId: 1, sprintId: 1, columnId: 1, rank: 1 }`
+  from the table above also serves the `sprintId` filter on item lists,
+  including `sprintId=none` for the backlog.

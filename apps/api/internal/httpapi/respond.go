@@ -57,7 +57,7 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	case errors.Is(err, board.ErrVersionConflict):
 		writeProblem(w, http.StatusPreconditionFailed, err.Error(), nil)
 	case errors.Is(err, board.ErrKeyTaken), errors.Is(err, board.ErrColumnInUse), errors.Is(err, board.ErrPositionStale),
-		errors.Is(err, board.ErrHasChildren):
+		errors.Is(err, board.ErrHasChildren), errors.Is(err, board.ErrSprintOverlap):
 		writeProblem(w, http.StatusConflict, err.Error(), nil)
 	default:
 		logger.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)

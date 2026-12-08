@@ -20,9 +20,11 @@ import {
   type ItemFormValues,
 } from "@/lib/items";
 import { categoryLabel } from "@/lib/projects";
+import { formatRange, sprintStatus, statusLabel } from "@/lib/sprints";
 
 type Project = Schemas["Project"];
 type WorkItem = Schemas["WorkItem"];
+type Sprint = Schemas["Sprint"];
 
 /** What the dialog is for: a new item (maybe under a parent), or editing one. */
 export type ItemDialogTarget = { mode: "create"; parent?: WorkItem } | { mode: "edit"; item: WorkItem };
@@ -35,11 +37,17 @@ function said(subject: string, error?: string): string | undefined {
 export function ItemFormDialog({
   project,
   items,
+  sprints,
+  today,
   target,
   onClose,
 }: {
   project: Project;
   items: readonly WorkItem[];
+  /** The project's sprints, ordered by start date. */
+  sprints: readonly Sprint[];
+  /** The user's day, to leave finished sprints out; null shows them all. */
+  today: string | null;
   /** Null keeps the dialog closed. */
   target: ItemDialogTarget | null;
   onClose: () => void;
@@ -77,6 +85,8 @@ export function ItemFormDialog({
           id={formId}
           project={project}
           items={items}
+          sprints={sprints}
+          today={today}
           target={target}
           onDone={onClose}
           onPendingChange={setPending}
@@ -96,6 +106,8 @@ function ItemForm({
   id,
   project,
   items,
+  sprints,
+  today,
   target,
   onDone,
   onPendingChange,
@@ -103,6 +115,8 @@ function ItemForm({
   id: string;
   project: Project;
   items: readonly WorkItem[];
+  sprints: readonly Sprint[];
+  today: string | null;
   target: ItemDialogTarget;
   onDone: () => void;
   onPendingChange: (pending: boolean) => void;
@@ -119,6 +133,10 @@ function ItemForm({
   const [failure, setFailure] = useState<unknown>(null);
 
   const parents = eligibleParents(items, values.level, item?.id);
+  // Work goes into sprints that are not over; the item's own sprint stays listed.
+  const sprintChoices = sprints.filter(
+    (s) => !today || sprintStatus(s, today) !== "finished" || s.id === item?.sprintId,
+  );
   // A level above the parent's is the only rule for a new item's level.
   const parentLevel = items.find((i) => i.id === values.parentId)?.level ?? -1;
 
@@ -164,7 +182,7 @@ function ItemForm({
 
   const stale = failure instanceof ApiError && (failure.isStale || failure.status === 404);
   // Errors on fields the form does not show (none expected) still need a place.
-  const shown = new Set(["title", "description", "estimate", "parentId", "columnId", "level"]);
+  const shown = new Set(["title", "description", "estimate", "parentId", "columnId", "sprintId", "level"]);
   const other = Object.entries(errors).filter(([field]) => !shown.has(field));
 
   return (
@@ -284,6 +302,23 @@ function ItemForm({
           )}
         </Field>
       </div>
+
+      <Field
+        label="Sprint"
+        hint={sprints.length === 0 ? "No sprints yet. Plan one on the Sprints tab." : undefined}
+        error={said("Sprint", errors.sprintId)}
+      >
+        {(p) => (
+          <Select {...p} value={values.sprintId} onChange={(e) => set("sprintId", e.target.value)}>
+            <option value="">Backlog (no sprint)</option>
+            {sprintChoices.map((s) => (
+              <option key={s.id} value={s.id}>
+                {`${s.name} · ${formatRange(s.startDate, s.endDate)}${today ? ` · ${statusLabel[sprintStatus(s, today)]}` : ""}`}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
     </form>
   );
 }

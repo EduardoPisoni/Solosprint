@@ -153,7 +153,8 @@ export interface paths {
         /**
          * Update a work item
          * @description Send only the fields to change; `estimate: null` clears the
-         *     estimate. Moving into a `done` column sets `completedAt`, moving
+         *     estimate. `sprintId` plans the item into a sprint of the project;
+         *     `sprintId: null` moves it back to the backlog. Moving into a `done` column sets `completedAt`, moving
          *     out of one clears it.
          *
          *     To reorder, send a `position` naming the item's new neighbours in
@@ -166,6 +167,66 @@ export interface paths {
          *     `version` goes up by one. `parentId: null` makes the item a root.
          */
         patch: operations["updateItem"];
+        trace?: never;
+    };
+    "/projects/{projectId}/sprints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List sprints
+         * @description Sprints of the project ordered by `startDate`. Whether a sprint is
+         *     planned, active or finished follows from its dates and the
+         *     client's own today, so it is not part of the response.
+         */
+        get: operations["listSprints"];
+        put?: never;
+        /**
+         * Create a sprint
+         * @description Dates are calendar days, both included, at most 92 days apart.
+         *     Sprints of a project may not overlap: a sprint can start the day
+         *     after another ends, not on its last day.
+         */
+        post: operations["createSprint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/sprints/{sprintId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sprintId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Get a sprint */
+        get: operations["getSprint"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a sprint
+         * @description Deletes the sprint at the version in `If-Match`. Its items go back
+         *     to the backlog in the same transaction: their `sprintId` becomes
+         *     `null` and their `version` goes up by one.
+         */
+        delete: operations["deleteSprint"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a sprint
+         * @description Send only the fields to change. New dates may not overlap another sprint.
+         */
+        patch: operations["updateSprint"];
         trace?: never;
     };
 }
@@ -255,6 +316,8 @@ export interface components {
             /** @description Ids from the root down to the parent. */
             ancestors: components["schemas"]["Id"][];
             columnId: components["schemas"]["Id"];
+            /** @description The sprint the item is planned into; null while it is in the backlog. */
+            sprintId: components["schemas"]["Id"] | null;
             /**
              * @description Order key, unique within the project. Sort items by comparing
              *     ranks as byte strings (not with a locale-aware compare). Set
@@ -281,6 +344,7 @@ export interface components {
             description?: string;
             parentId?: components["schemas"]["Id"];
             columnId?: components["schemas"]["Id"];
+            sprintId?: components["schemas"]["Id"];
             estimate?: number;
         };
         UpdateItem: {
@@ -292,6 +356,8 @@ export interface components {
              */
             parentId?: components["schemas"]["Id"] | null;
             columnId?: components["schemas"]["Id"];
+            /** @description A sprint of the project; `null` moves the item back to the backlog. */
+            sprintId?: components["schemas"]["Id"] | null;
             estimate?: number | null;
             position?: components["schemas"]["Position"];
         };
@@ -304,6 +370,39 @@ export interface components {
         Position: {
             afterId?: components["schemas"]["Id"];
             beforeId?: components["schemas"]["Id"];
+        };
+        /**
+         * Format: date
+         * @description A calendar day, YYYY-MM-DD.
+         * @example 2027-01-04
+         */
+        Date: string;
+        Sprint: {
+            id: components["schemas"]["Id"];
+            projectId: components["schemas"]["Id"];
+            name: string;
+            goal: string;
+            startDate: components["schemas"]["Date"];
+            /** @description Last day of the sprint, included. */
+            endDate: components["schemas"]["Date"];
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CreateSprint: {
+            name: string;
+            goal?: string;
+            startDate: components["schemas"]["Date"];
+            endDate: components["schemas"]["Date"];
+        };
+        UpdateSprint: {
+            name?: string;
+            goal?: string;
+            startDate?: components["schemas"]["Date"];
+            endDate?: components["schemas"]["Date"];
         };
         /** @description RFC 9457 problem details. */
         Problem: {
@@ -327,7 +426,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The project or item does not exist. */
+        /** @description The project, item or sprint does not exist. */
         NotFound: {
             headers: {
                 [name: string]: unknown;
@@ -359,6 +458,15 @@ export interface components {
         };
         /** @description The resource changed since it was read. Read it again and retry. */
         VersionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The dates share a day with another sprint of the project, named in `detail`. */
+        SprintOverlap: {
             headers: {
                 [name: string]: unknown;
             };
@@ -598,6 +706,8 @@ export interface operations {
                 /** @description Every item below this one, at any depth. */
                 ancestorId?: components["schemas"]["Id"];
                 level?: components["schemas"]["Level"];
+                /** @description Items planned into this sprint, or `none` for items in no sprint (the backlog). */
+                sprintId?: string;
             };
             header?: never;
             path: {
@@ -769,6 +879,161 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            412: components["responses"]["VersionConflict"];
+            422: components["responses"]["Invalid"];
+            428: components["responses"]["IfMatchRequired"];
+        };
+    };
+    listSprints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sprints. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sprints: components["schemas"]["Sprint"][];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createSprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Sprint 12",
+                 *       "goal": "Ship the board",
+                 *       "startDate": "2027-01-04",
+                 *       "endDate": "2027-01-10"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateSprint"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sprint"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SprintOverlap"];
+            422: components["responses"]["Invalid"];
+        };
+    };
+    getSprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sprintId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sprint. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sprint"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteSprint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag from the last read of the resource, e.g. `"3"`. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sprintId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["VersionConflict"];
+            428: components["responses"]["IfMatchRequired"];
+        };
+    };
+    updateSprint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag from the last read of the resource, e.g. `"3"`. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sprintId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSprint"];
+            };
+        };
+        responses: {
+            /** @description The updated sprint. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sprint"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SprintOverlap"];
             412: components["responses"]["VersionConflict"];
             422: components["responses"]["Invalid"];
             428: components["responses"]["IfMatchRequired"];
