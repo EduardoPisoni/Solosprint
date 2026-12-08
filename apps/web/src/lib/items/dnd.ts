@@ -137,7 +137,8 @@ export function dropBody(
  * The items as they will be after a move, to show it before the API
  * answers. The list order stands in for rank order: the item goes right
  * after `afterId` or right before `beforeId`, and a new parent rewrites the
- * ancestors of the item and its subtree, as the API does. The next read
+ * ancestors of the item and its subtree, as the API does; a new column or
+ * sprint is set on the item. The next read
  * replaces this with the real ranks and versions.
  */
 export function applyMove(items: readonly WorkItem[], itemId: string, body: Schemas["UpdateItem"]): WorkItem[] {
@@ -153,6 +154,18 @@ export function applyMove(items: readonly WorkItem[], itemId: string, body: Sche
       const at = i.ancestors.indexOf(itemId);
       return at < 0 ? i : { ...i, ancestors: [...ancestors, ...i.ancestors.slice(at)] };
     });
+  }
+
+  if (body.columnId !== undefined || body.sprintId !== undefined) {
+    list = list.map((i) =>
+      i.id !== itemId
+        ? i
+        : {
+            ...i,
+            ...(body.columnId !== undefined && { columnId: body.columnId }),
+            ...(body.sprintId !== undefined && { sprintId: body.sprintId }),
+          },
+    );
   }
 
   const position = body.position;

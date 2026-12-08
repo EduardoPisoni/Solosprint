@@ -95,6 +95,7 @@ function ProjectTabs({ projectId }: { projectId: string }) {
   const base = `/projects/${projectId}`;
   const tabs = [
     { href: base, label: "Overview" },
+    { href: `${base}/board`, label: "Board" },
     { href: `${base}/backlog`, label: "Backlog" },
     { href: `${base}/sprints`, label: "Sprints" },
   ];

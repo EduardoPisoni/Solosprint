@@ -119,3 +119,11 @@ describe("applyMove", () => {
     expect(moved.find((i) => i.id === "t")?.ancestors).toEqual(["f"]);
   });
 });
+
+describe("applyMove on the board", () => {
+  it("sets the new column along with the place", () => {
+    const moved = applyMove(items, "x", { columnId: "c2", position: { afterId: "g" } });
+    expect(ids(moved)).toEqual(["g", "x", "f", "t", "o"]);
+    expect(moved.find((i) => i.id === "x")?.columnId).toBe("c2");
+  });
+});
