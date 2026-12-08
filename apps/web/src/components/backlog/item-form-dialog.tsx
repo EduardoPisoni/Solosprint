@@ -26,8 +26,13 @@ type Project = Schemas["Project"];
 type WorkItem = Schemas["WorkItem"];
 type Sprint = Schemas["Sprint"];
 
-/** What the dialog is for: a new item (maybe under a parent), or editing one. */
-export type ItemDialogTarget = { mode: "create"; parent?: WorkItem } | { mode: "edit"; item: WorkItem };
+/**
+ * What the dialog is for: a new item (maybe under a parent, and with a
+ * starting level, column or sprint, as on the board), or editing one.
+ */
+export type ItemDialogTarget =
+  | { mode: "create"; parent?: WorkItem; level?: number; columnId?: string; sprintId?: string }
+  | { mode: "edit"; item: WorkItem };
 
 /** "is required" from the form or the API, as a sentence: "Title is required". */
 function said(subject: string, error?: string): string | undefined {
@@ -99,6 +104,7 @@ export function ItemFormDialog({
 function defaultLevel(target: ItemDialogTarget | null): number {
   if (!target) return 0;
   if (target.mode === "edit") return target.item.level;
+  if (target.level !== undefined) return target.level;
   return target.parent ? childLevel(target.parent) : 0;
 }
 
@@ -127,7 +133,14 @@ function ItemForm({
   const reload = useReloadItems(project.id);
 
   const [values, setValues] = useState<ItemFormValues>(() =>
-    item ? itemFormFrom(item) : newItemForm(defaultLevel(target), target.mode === "create" ? (target.parent?.id ?? "") : ""),
+    item
+      ? itemFormFrom(item)
+      : target.mode === "create"
+        ? {
+            ...newItemForm(defaultLevel(target), target.parent?.id ?? "", target.sprintId ?? ""),
+            columnId: target.columnId ?? "",
+          }
+        : newItemForm(0),
   );
   const [errors, setErrors] = useState<ItemFormErrors>({});
   const [failure, setFailure] = useState<unknown>(null);
