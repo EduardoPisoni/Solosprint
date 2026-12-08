@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -18,6 +19,7 @@ import (
 const (
 	projectsCollection  = "projects"
 	workItemsCollection = "work_items"
+	sprintsCollection   = "sprints"
 )
 
 // rankIndex is the unique index on item ranks. Its name lets a duplicate
@@ -33,6 +35,7 @@ var _ board.Repository = (*Store)(nil)
 
 func (s *Store) projects() *mongo.Collection { return s.db.Collection(projectsCollection) }
 func (s *Store) items() *mongo.Collection    { return s.db.Collection(workItemsCollection) }
+func (s *Store) sprints() *mongo.Collection  { return s.db.Collection(sprintsCollection) }
 
 // EnsureIndexes creates the indexes the queries rely on, first giving a
 // rank to items stored before ranks existed. It is idempotent and runs at
@@ -59,8 +62,15 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "rank", Value: 1}}},
 		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "ancestors", Value: 1}}},
 		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "columnId", Value: 1}, {Key: "rank", Value: 1}}},
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "sprintId", Value: 1}, {Key: "columnId", Value: 1}, {Key: "rank", Value: 1}}},
 	}); err != nil {
 		return fmt.Errorf("create %s indexes: %w", workItemsCollection, err)
+	}
+
+	if _, err := s.sprints().Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "startDate", Value: 1}}},
+	}); err != nil {
+		return fmt.Errorf("create %s indexes: %w", sprintsCollection, err)
 	}
 	return nil
 }
@@ -239,6 +249,13 @@ func (s *Store) ListItems(ctx context.Context, projectID bson.ObjectID, f board.
 	if f.Level != nil {
 		filter = append(filter, bson.E{Key: "level", Value: *f.Level})
 	}
+	switch {
+	case f.BacklogOnly:
+		// Also matches items stored before sprints, which lack the field.
+		filter = append(filter, bson.E{Key: "sprintId", Value: nil})
+	case f.SprintID != nil:
+		filter = append(filter, bson.E{Key: "sprintId", Value: *f.SprintID})
+	}
 
 	cur, err := s.items().Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "rank", Value: 1}}))
 	if err != nil {
@@ -262,6 +279,7 @@ func (s *Store) UpdateItem(ctx context.Context, item *board.WorkItem, expectedVe
 			{Key: "parentId", Value: item.ParentID},
 			{Key: "ancestors", Value: item.Ancestors},
 			{Key: "columnId", Value: item.ColumnID},
+			{Key: "sprintId", Value: item.SprintID},
 			{Key: "rank", Value: item.Rank},
 			{Key: "estimate", Value: item.Estimate},
 			{Key: "completedAt", Value: item.CompletedAt},
@@ -404,5 +422,109 @@ func (s *Store) CountItemsInColumns(ctx context.Context, projectID bson.ObjectID
 	return s.items().CountDocuments(ctx, bson.D{
 		{Key: "projectId", Value: projectID},
 		{Key: "columnId", Value: bson.D{{Key: "$in", Value: columnIDs}}},
+	})
+}
+
+// InsertSprint stores a new sprint.
+func (s *Store) InsertSprint(ctx context.Context, sp *board.Sprint) error {
+	_, err := s.sprints().InsertOne(ctx, sp)
+	return err
+}
+
+// GetSprint returns a sprint of a project.
+func (s *Store) GetSprint(ctx context.Context, projectID, id bson.ObjectID) (*board.Sprint, error) {
+	var sp board.Sprint
+	err := s.sprints().FindOne(ctx, bson.D{{Key: "_id", Value: id}, {Key: "projectId", Value: projectID}}).Decode(&sp)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, board.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sp, nil
+}
+
+// ListSprints returns a project's sprints ordered by start date.
+func (s *Store) ListSprints(ctx context.Context, projectID bson.ObjectID) ([]board.Sprint, error) {
+	cur, err := s.sprints().Find(ctx,
+		bson.D{{Key: "projectId", Value: projectID}},
+		options.Find().SetSort(bson.D{{Key: "startDate", Value: 1}}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	sprints := []board.Sprint{}
+	if err := cur.All(ctx, &sprints); err != nil {
+		return nil, err
+	}
+	return sprints, nil
+}
+
+// OverlappingSprint returns a sprint of the project other than exclude
+// that shares a day with start..end, or nil. Dates are YYYY-MM-DD strings,
+// which compare in date order.
+func (s *Store) OverlappingSprint(ctx context.Context, projectID bson.ObjectID, start, end string, exclude bson.ObjectID) (*board.Sprint, error) {
+	var sp board.Sprint
+	err := s.sprints().FindOne(ctx, bson.D{
+		{Key: "projectId", Value: projectID},
+		{Key: "_id", Value: bson.D{{Key: "$ne", Value: exclude}}},
+		{Key: "startDate", Value: bson.D{{Key: "$lte", Value: end}}},
+		{Key: "endDate", Value: bson.D{{Key: "$gte", Value: start}}},
+	}, options.FindOne().SetSort(bson.D{{Key: "startDate", Value: 1}})).Decode(&sp)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sp, nil
+}
+
+// UpdateSprint writes the editable fields of sp if the stored version is
+// still expectedVersion.
+func (s *Store) UpdateSprint(ctx context.Context, sp *board.Sprint, expectedVersion int64) error {
+	res, err := s.sprints().UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: sp.ID}, {Key: "projectId", Value: sp.ProjectID}, {Key: "version", Value: expectedVersion}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "name", Value: sp.Name},
+			{Key: "goal", Value: sp.Goal},
+			{Key: "startDate", Value: sp.StartDate},
+			{Key: "endDate", Value: sp.EndDate},
+			{Key: "version", Value: sp.Version},
+			{Key: "updatedAt", Value: sp.UpdatedAt},
+		}}},
+	)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return board.ErrVersionConflict
+	}
+	return nil
+}
+
+// DeleteSprint deletes the sprint if the stored version is still
+// expectedVersion and, in the same transaction, moves its items back to
+// the backlog. The items' versions go up, so a tab holding one of them
+// cannot write the deleted sprint back with a stale edit.
+func (s *Store) DeleteSprint(ctx context.Context, projectID, id bson.ObjectID, expectedVersion int64, now time.Time) error {
+	return s.inTransaction(ctx, func(ctx context.Context) error {
+		res, err := s.sprints().DeleteOne(ctx, bson.D{
+			{Key: "_id", Value: id}, {Key: "projectId", Value: projectID}, {Key: "version", Value: expectedVersion},
+		})
+		if err != nil {
+			return err
+		}
+		if res.DeletedCount == 0 {
+			return board.ErrVersionConflict
+		}
+		_, err = s.items().UpdateMany(ctx,
+			bson.D{{Key: "projectId", Value: projectID}, {Key: "sprintId", Value: id}},
+			bson.D{
+				{Key: "$set", Value: bson.D{{Key: "sprintId", Value: nil}, {Key: "updatedAt", Value: now}}},
+				{Key: "$inc", Value: bson.D{{Key: "version", Value: 1}}},
+			},
+		)
+		return err
 	})
 }

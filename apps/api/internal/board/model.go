@@ -98,6 +98,9 @@ type WorkItem struct {
 	ParentID    *bson.ObjectID  `bson:"parentId"`
 	Ancestors   []bson.ObjectID `bson:"ancestors"`
 	ColumnID    bson.ObjectID   `bson:"columnId"`
+	// SprintID is the sprint the item is planned into; nil keeps it in
+	// the backlog.
+	SprintID *bson.ObjectID `bson:"sprintId"`
 	// Rank orders items in every list: backlog, children, board columns.
 	// It is a fractional key (package rank), unique within a project.
 	Rank        string     `bson:"rank"`
@@ -110,6 +113,22 @@ type WorkItem struct {
 	// Key is the readable id, such as LIFE-42. It is derived from the
 	// project key and the number, not stored.
 	Key string `bson:"-"`
+}
+
+// Sprint is a time box of a project. Whether it is planned, active or
+// finished follows from its dates, so no state is stored (ADR-0003).
+type Sprint struct {
+	ID        bson.ObjectID `bson:"_id"`
+	ProjectID bson.ObjectID `bson:"projectId"`
+	Name      string        `bson:"name"`
+	Goal      string        `bson:"goal"`
+	// StartDate and EndDate are calendar dates, YYYY-MM-DD, both
+	// included. As strings in that format they compare in date order.
+	StartDate string    `bson:"startDate"`
+	EndDate   string    `bson:"endDate"`
+	Version   int64     `bson:"version"`
+	CreatedAt time.Time `bson:"createdAt"`
+	UpdatedAt time.Time `bson:"updatedAt"`
 }
 
 func itemKey(projectKey string, number int64) string {

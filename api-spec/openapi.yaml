@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Agile tooling, for a team of one.
 
     Errors use RFC 9457 problem details (`application/problem+json`).
-    Updates use optimistic concurrency: every project and item has a
+    Updates use optimistic concurrency: every project, item and sprint has a
     `version`, returned as an `ETag`. A `PATCH` must send it back in
     `If-Match`; if the resource changed in the meantime the answer is
     `412 Precondition Failed`.
@@ -16,6 +16,7 @@ tags:
   - name: health
   - name: projects
   - name: items
+  - name: sprints
 paths:
   /health:
     get:
@@ -203,6 +204,11 @@ paths:
           in: query
           schema:
             $ref: "#/components/schemas/Level"
+        - name: sprintId
+          in: query
+          description: Items planned into this sprint, or `none` for items in no sprint (the backlog).
+          schema:
+            type: string
       responses:
         "200":
           description: The items.
@@ -288,7 +294,8 @@ paths:
       summary: Update a work item
       description: |
         Send only the fields to change; `estimate: null` clears the
-        estimate. Moving into a `done` column sets `completedAt`, moving
+        estimate. `sprintId` plans the item into a sprint of the project;
+        `sprintId: null` moves it back to the backlog. Moving into a `done` column sets `completedAt`, moving
         out of one clears it.
 
         To reorder, send a `position` naming the item's new neighbours in
@@ -370,6 +377,153 @@ paths:
         "428":
           $ref: "#/components/responses/IfMatchRequired"
 
+  /projects/{projectId}/sprints:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [sprints]
+      summary: List sprints
+      description: |
+        Sprints of the project ordered by `startDate`. Whether a sprint is
+        planned, active or finished follows from its dates and the
+        client's own today, so it is not part of the response.
+      operationId: listSprints
+      responses:
+        "200":
+          description: The sprints.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sprints]
+                properties:
+                  sprints:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Sprint"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [sprints]
+      summary: Create a sprint
+      description: |
+        Dates are calendar days, both included, at most 92 days apart.
+        Sprints of a project may not overlap: a sprint can start the day
+        after another ends, not on its last day.
+      operationId: createSprint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSprint"
+            example:
+              name: Sprint 12
+              goal: Ship the board
+              startDate: "2027-01-04"
+              endDate: "2027-01-10"
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sprint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/SprintOverlap"
+        "422":
+          $ref: "#/components/responses/Invalid"
+
+  /projects/{projectId}/sprints/{sprintId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - name: sprintId
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    get:
+      tags: [sprints]
+      summary: Get a sprint
+      operationId: getSprint
+      responses:
+        "200":
+          description: The sprint.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sprint"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [sprints]
+      summary: Update a sprint
+      description: Send only the fields to change. New dates may not overlap another sprint.
+      operationId: updateSprint
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSprint"
+      responses:
+        "200":
+          description: The updated sprint.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sprint"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/SprintOverlap"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+    delete:
+      tags: [sprints]
+      summary: Delete a sprint
+      description: |
+        Deletes the sprint at the version in `If-Match`. Its items go back
+        to the backlog in the same transaction: their `sprintId` becomes
+        `null` and their `version` goes up by one.
+      operationId: deleteSprint
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+
 components:
   parameters:
     ProjectId:
@@ -406,7 +560,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     NotFound:
-      description: The project or item does not exist.
+      description: The project, item or sprint does not exist.
       content:
         application/problem+json:
           schema:
@@ -427,6 +581,12 @@ components:
               parentId: must be at a higher level than the item
     VersionConflict:
       description: The resource changed since it was read. Read it again and retry.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    SprintOverlap:
+      description: The dates share a day with another sprint of the project, named in `detail`.
       content:
         application/problem+json:
           schema:
@@ -599,6 +759,7 @@ components:
         - parentId
         - ancestors
         - columnId
+        - sprintId
         - rank
         - estimate
         - version
@@ -633,6 +794,11 @@ components:
             $ref: "#/components/schemas/Id"
         columnId:
           $ref: "#/components/schemas/Id"
+        sprintId:
+          description: The sprint the item is planned into; null while it is in the backlog.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
         rank:
           type: string
           readOnly: true
@@ -675,6 +841,8 @@ components:
           $ref: "#/components/schemas/Id"
         columnId:
           $ref: "#/components/schemas/Id"
+        sprintId:
+          $ref: "#/components/schemas/Id"
         estimate:
           type: number
           minimum: 0
@@ -698,6 +866,11 @@ components:
             - type: "null"
         columnId:
           $ref: "#/components/schemas/Id"
+        sprintId:
+          description: A sprint of the project; `null` moves the item back to the backlog.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
         estimate:
           type: [number, "null"]
           minimum: 0
@@ -717,6 +890,69 @@ components:
           $ref: "#/components/schemas/Id"
         beforeId:
           $ref: "#/components/schemas/Id"
+
+    Date:
+      type: string
+      format: date
+      description: A calendar day, YYYY-MM-DD.
+      example: "2027-01-04"
+    Sprint:
+      type: object
+      required: [id, projectId, name, goal, startDate, endDate, version, createdAt, updatedAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        projectId:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+        goal:
+          type: string
+        startDate:
+          $ref: "#/components/schemas/Date"
+        endDate:
+          $ref: "#/components/schemas/Date"
+          description: Last day of the sprint, included.
+        version:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateSprint:
+      type: object
+      required: [name, startDate, endDate]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        goal:
+          type: string
+          maxLength: 500
+        startDate:
+          $ref: "#/components/schemas/Date"
+        endDate:
+          $ref: "#/components/schemas/Date"
+    UpdateSprint:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        goal:
+          type: string
+          maxLength: 500
+        startDate:
+          $ref: "#/components/schemas/Date"
+        endDate:
+          $ref: "#/components/schemas/Date"
 
     Problem:
       type: object
