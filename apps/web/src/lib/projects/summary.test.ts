@@ -29,6 +29,7 @@ function item(level: number, columnId: string): Schemas["WorkItem"] {
     parentId: null,
     ancestors: [],
     columnId,
+    sprintId: null,
     rank: "a0",
     estimate: null,
     version: 1,

@@ -12,6 +12,7 @@ export function workItem(overrides: Partial<Schemas["WorkItem"]> & { id: string 
     parentId: null,
     ancestors: [],
     columnId: "c1",
+    sprintId: null,
     rank: "a0",
     estimate: null,
     version: 1,

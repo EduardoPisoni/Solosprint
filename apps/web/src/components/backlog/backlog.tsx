@@ -35,11 +35,13 @@ import {
   type TreeRow,
 } from "@/lib/items";
 import { categoryLabel } from "@/lib/projects";
+import { useSprints, useToday } from "@/lib/sprints";
 import { DeleteItemDialog } from "./delete-item-dialog";
 import { ItemFormDialog, type ItemDialogTarget } from "./item-form-dialog";
 
 type Project = Schemas["Project"];
 type WorkItem = Schemas["WorkItem"];
+type Sprint = Schemas["Sprint"];
 
 /** Which dialog is open. Items are named by id and looked up in fresh data. */
 type Open =
@@ -56,6 +58,9 @@ export function Backlog() {
 
 function BacklogView({ project }: { project: Project }) {
   const items = useProjectItems(project.id);
+  // The backlog works without sprints; they only add a label and a field.
+  const sprints = useSprints(project.id);
+  const sprintList = sprints.data ?? [];
   const [open, setOpen] = useState<Open>(null);
 
   return (
@@ -98,10 +103,12 @@ function BacklogView({ project }: { project: Project }) {
           }
         />
       ) : (
-        <Tree project={project} items={items.data} onOpen={setOpen} />
+        <Tree project={project} items={items.data} sprints={sprintList} onOpen={setOpen} />
       )}
 
-      {items.data && <Dialogs project={project} items={items.data} open={open} onClose={() => setOpen(null)} />}
+      {items.data && (
+        <Dialogs project={project} items={items.data} sprints={sprintList} open={open} onClose={() => setOpen(null)} />
+      )}
     </section>
   );
 }
@@ -109,15 +116,18 @@ function BacklogView({ project }: { project: Project }) {
 function Dialogs({
   project,
   items,
+  sprints,
   open,
   onClose,
 }: {
   project: Project;
   items: WorkItem[];
+  sprints: Sprint[];
   open: Open;
   onClose: () => void;
 }) {
   const find = (id: string) => items.find((i) => i.id === id);
+  const today = useToday();
 
   let form: ItemDialogTarget | null = null;
   if (open?.kind === "create") form = { mode: "create", parent: open.parentId ? find(open.parentId) : undefined };
@@ -134,7 +144,7 @@ function Dialogs({
 
   return (
     <>
-      <ItemFormDialog project={project} items={items} target={form} onClose={onClose} />
+      <ItemFormDialog project={project} items={items} sprints={sprints} today={today} target={form} onClose={onClose} />
       <DeleteItemDialog projectId={project.id} target={toDelete} onClose={onClose} />
     </>
   );
@@ -143,7 +153,17 @@ function Dialogs({
 /** Width of one level of indentation, in pixels: 1.5rem. A drag this far sideways changes the depth by one. */
 const INDENT_PX = 24;
 
-function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[]; onOpen: (open: Open) => void }) {
+function Tree({
+  project,
+  items,
+  sprints,
+  onOpen,
+}: {
+  project: Project;
+  items: WorkItem[];
+  sprints: Sprint[];
+  onOpen: (open: Open) => void;
+}) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const rows = useMemo(() => visibleRows(buildTree(items), collapsed), [items, collapsed]);
   const withChildren = useMemo(() => parentIds(items), [items]);
@@ -221,6 +241,7 @@ function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[];
   };
 
   const columns = new Map(project.columns.map((c) => [c.id, c]));
+  const sprintNames = new Map(sprints.map((s) => [s.id, s.name]));
   const stale = moveError instanceof ApiError && (moveError.isStale || moveError.status === 404);
 
   return (
@@ -279,6 +300,7 @@ function Tree({ project, items, onOpen }: { project: Project; items: WorkItem[];
                   levelLabel={project.levels[row.item.level]}
                   childLabel={row.item.level < LAST_LEVEL ? project.levels[row.item.level + 1] : undefined}
                   column={columns.get(row.item.columnId)}
+                  sprintName={row.item.sprintId ? sprintNames.get(row.item.sprintId) : undefined}
                   busy={move.isPending}
                   onToggle={() => toggle(row.item.id)}
                   onEdit={() => onOpen({ kind: "edit", id: row.item.id })}
@@ -302,6 +324,7 @@ function ItemRow({
   levelLabel,
   childLabel,
   column,
+  sprintName,
   busy,
   onToggle,
   onEdit,
@@ -317,6 +340,8 @@ function ItemRow({
   /** Name of the level right below, when the item can have children. */
   childLabel?: string;
   column?: Schemas["Column"];
+  /** The sprint the item is planned into, if any. */
+  sprintName?: string;
   /** A move is on its way to the API: no other move until it is in. */
   busy: boolean;
   onToggle: () => void;
@@ -407,6 +432,14 @@ function ItemRow({
       {item.estimate !== null && (
         <span className="font-mono text-code text-ink-muted" title="Estimate">
           {item.estimate} pt
+        </span>
+      )}
+      {sprintName && (
+        <span
+          className="max-w-40 truncate rounded-pill border border-brand px-2 py-0.5 text-small text-brand-ink"
+          title={`In ${sprintName}`}
+        >
+          {sprintName}
         </span>
       )}
       {column && (
