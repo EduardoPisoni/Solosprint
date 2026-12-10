@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Agile tooling, for a team of one.
 
@@ -10,6 +10,8 @@ info:
     `version`, returned as an `ETag`. A `PATCH` must send it back in
     `If-Match`; if the resource changed in the meantime the answer is
     `412 Precondition Failed`.
+
+    Every change is also recorded in the project's history (ADR-0004).
 servers:
   - url: http://localhost:8080
 tags:
@@ -17,6 +19,7 @@ tags:
   - name: projects
   - name: items
   - name: sprints
+  - name: history
 paths:
   /health:
     get:
@@ -524,6 +527,63 @@ paths:
         "428":
           $ref: "#/components/responses/IfMatchRequired"
 
+  /projects/{projectId}/history:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [history]
+      summary: List history entries
+      description: |
+        Changes to the project, its items and its sprints, newest first.
+        Each entry is one change to one document; entries written by one
+        request share an `actionId`. The log is append-only.
+
+        To read the next page, pass `nextBefore` from the previous answer
+        as `before`. A full page has `nextBefore` set even when nothing
+        older is left; the next page is then empty.
+      operationId: listHistory
+      parameters:
+        - name: entityId
+          in: query
+          description: Only entries about this project, item or sprint.
+          schema:
+            $ref: "#/components/schemas/Id"
+        - name: before
+          in: query
+          description: Only entries older than this entry id.
+          schema:
+            $ref: "#/components/schemas/Id"
+        - name: limit
+          in: query
+          description: Page size.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, nextBefore]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/HistoryEntry"
+                  nextBefore:
+                    description: Pass as `before` for the next page; `null` on the last one.
+                    oneOf:
+                      - $ref: "#/components/schemas/Id"
+                      - type: "null"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   parameters:
     ProjectId:
@@ -953,6 +1013,91 @@ components:
           $ref: "#/components/schemas/Date"
         endDate:
           $ref: "#/components/schemas/Date"
+
+    HistoryEntry:
+      type: object
+      required: [id, projectId, actionId, at, actorId, action, entity, changes, snapshot]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        projectId:
+          $ref: "#/components/schemas/Id"
+        actionId:
+          $ref: "#/components/schemas/Id"
+          description: Shared by every entry one request wrote.
+        at:
+          type: string
+          format: date-time
+        actorId:
+          $ref: "#/components/schemas/Id"
+          description: Who made the change.
+        action:
+          type: string
+          enum:
+            - project.created
+            - project.updated
+            - item.created
+            - item.updated
+            - item.deleted
+            - sprint.created
+            - sprint.updated
+            - sprint.deleted
+          description: |
+            `<kind>.<verb>`. A drag is an `item.updated` that changes
+            `rank`, `parentId` or `columnId`.
+        entity:
+          $ref: "#/components/schemas/EntityRef"
+        changes:
+          type: array
+          description: |
+            The fields an update changed; empty for a create or delete.
+            Fields that follow from others (`version`, timestamps,
+            `ancestors`) are not listed, so moving an item records only the
+            item, not its descendants.
+          items:
+            $ref: "#/components/schemas/FieldChange"
+        snapshot:
+          description: |
+            The whole document a create made or a delete removed, as the
+            matching resource returns it; `null` for an update.
+          oneOf:
+            - $ref: "#/components/schemas/Project"
+            - $ref: "#/components/schemas/WorkItem"
+            - $ref: "#/components/schemas/Sprint"
+            - type: "null"
+    EntityRef:
+      type: object
+      required: [kind, id, version]
+      properties:
+        kind:
+          type: string
+          enum: [project, item, sprint]
+        id:
+          $ref: "#/components/schemas/Id"
+        key:
+          type: string
+          description: Readable id of an item, such as LIFE-42. Items only.
+          example: LIFE-42
+        version:
+          type: integer
+          format: int64
+          description: The version the change left the document at; for a delete, its last version.
+    FieldChange:
+      type: object
+      required: [field, from, to]
+      properties:
+        field:
+          type: string
+          description: |
+            A field of the entity, named as in its resource. Items:
+            `title`, `description`, `parentId`, `columnId`, `sprintId`,
+            `rank`, `estimate`, `completedAt`. Projects: `name`, `levels`,
+            `columns`. Sprints: `name`, `goal`, `startDate`, `endDate`.
+          example: columnId
+        from:
+          description: The value before, in the resource's format; `null` when unset.
+        to:
+          description: The value after, in the resource's format; `null` when unset.
 
     Problem:
       type: object

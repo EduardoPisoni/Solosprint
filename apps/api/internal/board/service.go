@@ -70,6 +70,17 @@ type Repository interface {
 	// expectedVersion and, in the same transaction, moves its items back
 	// to the backlog, bumping their versions and setting updatedAt to now.
 	DeleteSprint(ctx context.Context, projectID, id bson.ObjectID, expectedVersion int64, now time.Time) error
+
+	// InTransaction runs fn in a transaction: repository calls made with
+	// the ctx fn receives commit together or not at all. fn may run more
+	// than once on transient errors. Methods that use a transaction of
+	// their own join the caller's.
+	InTransaction(ctx context.Context, fn func(ctx context.Context) error) error
+	// InsertHistory appends history entries.
+	InsertHistory(ctx context.Context, entries []HistoryEntry) error
+	// ListHistory returns the project's entries matching f, newest first,
+	// at most f.Limit of them.
+	ListHistory(ctx context.Context, projectID bson.ObjectID, f HistoryFilter) ([]HistoryEntry, error)
 }
 
 // Service applies the board rules on top of a Repository.
@@ -129,7 +140,13 @@ func (s *Service) CreateProject(ctx context.Context, ownerID bson.ObjectID, in N
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if err := s.repo.InsertProject(ctx, p); err != nil {
+	err := s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+		if err := s.repo.InsertProject(ctx, p); err != nil {
+			return err
+		}
+		return rec.created(projectRef(p), p)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -192,7 +209,14 @@ func (s *Service) UpdateProject(ctx context.Context, ownerID, id bson.ObjectID, 
 
 	updated.Version = version + 1
 	updated.UpdatedAt = s.timestamp()
-	if err := s.repo.UpdateProject(ctx, &updated, version); err != nil {
+	err = s.record(ctx, ownerID, p.ID, updated.UpdatedAt, func(ctx context.Context, rec *recorder) error {
+		if err := s.repo.UpdateProject(ctx, &updated, version); err != nil {
+			return err
+		}
+		rec.updated(projectRef(&updated), projectChanges(p, &updated))
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &updated, nil
@@ -283,7 +307,12 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 	}
 	err = withRank(lastRank, "", func(r string) error {
 		item.Rank = r
-		return s.repo.InsertItem(ctx, item)
+		return s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+			if err := s.repo.InsertItem(ctx, item); err != nil {
+				return err
+			}
+			return rec.created(itemRef(item), item)
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -445,10 +474,21 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	updated.UpdatedAt = now
 	write := func(r string) error {
 		updated.Rank = r
-		if reparent {
-			return s.repo.MoveItem(ctx, &updated, version)
-		}
-		return s.repo.UpdateItem(ctx, &updated, version)
+		return s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+			var err error
+			if reparent {
+				err = s.repo.MoveItem(ctx, &updated, version)
+			} else {
+				err = s.repo.UpdateItem(ctx, &updated, version)
+			}
+			if err != nil {
+				return err
+			}
+			// Descendants of a moved item only get a new ancestors path,
+			// which follows from parentId, so they get no entry.
+			rec.updated(itemRef(&updated), itemChanges(item, &updated))
+			return nil
+		})
 	}
 	if patch.Position != nil {
 		err = withRank(lower, upper, write)
@@ -486,7 +526,28 @@ func (s *Service) DeleteItem(ctx context.Context, ownerID, projectID, id bson.Ob
 			return ErrHasChildren
 		}
 	}
-	return s.repo.DeleteItem(ctx, p.ID, item.ID, version, withSubtree)
+	return s.record(ctx, ownerID, p.ID, s.timestamp(), func(ctx context.Context, rec *recorder) error {
+		// Read in the transaction, so the entries match what is deleted.
+		var descendants []WorkItem
+		if withSubtree {
+			var err error
+			if descendants, err = s.repo.ListItems(ctx, p.ID, ItemFilter{AncestorID: &item.ID}); err != nil {
+				return err
+			}
+		}
+		if err := s.repo.DeleteItem(ctx, p.ID, item.ID, version, withSubtree); err != nil {
+			return err
+		}
+		if err := rec.deleted(itemRef(item), item); err != nil {
+			return err
+		}
+		for i := range descendants {
+			if err := rec.deleted(itemRef(&descendants[i]), &descendants[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // ancestorsUnder returns the ancestors of an item at level placed under

@@ -20,6 +20,7 @@ const (
 	projectsCollection  = "projects"
 	workItemsCollection = "work_items"
 	sprintsCollection   = "sprints"
+	historyCollection   = "history"
 )
 
 // rankIndex is the unique index on item ranks. Its name lets a duplicate
@@ -36,6 +37,7 @@ var _ board.Repository = (*Store)(nil)
 func (s *Store) projects() *mongo.Collection { return s.db.Collection(projectsCollection) }
 func (s *Store) items() *mongo.Collection    { return s.db.Collection(workItemsCollection) }
 func (s *Store) sprints() *mongo.Collection  { return s.db.Collection(sprintsCollection) }
+func (s *Store) history() *mongo.Collection  { return s.db.Collection(historyCollection) }
 
 // EnsureIndexes creates the indexes the queries rely on, first giving a
 // rank to items stored before ranks existed. It is idempotent and runs at
@@ -71,6 +73,13 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "startDate", Value: 1}}},
 	}); err != nil {
 		return fmt.Errorf("create %s indexes: %w", sprintsCollection, err)
+	}
+
+	if _, err := s.history().Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "entity.id", Value: 1}, {Key: "_id", Value: -1}}},
+		{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "_id", Value: -1}}},
+	}); err != nil {
+		return fmt.Errorf("create %s indexes: %w", historyCollection, err)
 	}
 	return nil
 }
@@ -304,7 +313,7 @@ func (s *Store) MoveItem(ctx context.Context, item *board.WorkItem, expectedVers
 	if prefix == nil {
 		prefix = []bson.ObjectID{} // $concatArrays of null is null
 	}
-	return s.inTransaction(ctx, func(ctx context.Context) error {
+	return s.InTransaction(ctx, func(ctx context.Context) error {
 		if err := s.UpdateItem(ctx, item, expectedVersion); err != nil {
 			return err
 		}
@@ -353,7 +362,7 @@ func (s *Store) DeleteItem(ctx context.Context, projectID, id bson.ObjectID, exp
 	if !withSubtree {
 		return deleteItem(ctx)
 	}
-	return s.inTransaction(ctx, func(ctx context.Context) error {
+	return s.InTransaction(ctx, func(ctx context.Context) error {
 		if err := deleteItem(ctx); err != nil {
 			return err
 		}
@@ -362,9 +371,14 @@ func (s *Store) DeleteItem(ctx context.Context, projectID, id bson.ObjectID, exp
 	})
 }
 
-// inTransaction runs fn in a transaction, retried by the driver on
+// InTransaction runs fn in a transaction, retried by the driver on
 // transient errors. An error from fn aborts it and is returned as is.
-func (s *Store) inTransaction(ctx context.Context, fn func(ctx context.Context) error) error {
+// Called with the ctx of a running transaction, it runs fn in that one,
+// so methods that need a transaction of their own can join the caller's.
+func (s *Store) InTransaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	if mongo.SessionFromContext(ctx) != nil {
+		return fn(ctx)
+	}
 	sess, err := s.client.StartSession()
 	if err != nil {
 		return err
@@ -508,7 +522,7 @@ func (s *Store) UpdateSprint(ctx context.Context, sp *board.Sprint, expectedVers
 // the backlog. The items' versions go up, so a tab holding one of them
 // cannot write the deleted sprint back with a stale edit.
 func (s *Store) DeleteSprint(ctx context.Context, projectID, id bson.ObjectID, expectedVersion int64, now time.Time) error {
-	return s.inTransaction(ctx, func(ctx context.Context) error {
+	return s.InTransaction(ctx, func(ctx context.Context) error {
 		res, err := s.sprints().DeleteOne(ctx, bson.D{
 			{Key: "_id", Value: id}, {Key: "projectId", Value: projectID}, {Key: "version", Value: expectedVersion},
 		})
@@ -527,4 +541,33 @@ func (s *Store) DeleteSprint(ctx context.Context, projectID, id bson.ObjectID, e
 		)
 		return err
 	})
+}
+
+// InsertHistory appends history entries.
+func (s *Store) InsertHistory(ctx context.Context, entries []board.HistoryEntry) error {
+	_, err := s.history().InsertMany(ctx, entries)
+	return err
+}
+
+// ListHistory returns a project's history entries matching f, newest
+// first. Entry ids grow with time, so they order the log and page it.
+func (s *Store) ListHistory(ctx context.Context, projectID bson.ObjectID, f board.HistoryFilter) ([]board.HistoryEntry, error) {
+	filter := bson.D{{Key: "projectId", Value: projectID}}
+	if f.EntityID != nil {
+		filter = append(filter, bson.E{Key: "entity.id", Value: *f.EntityID})
+	}
+	if f.Before != nil {
+		filter = append(filter, bson.E{Key: "_id", Value: bson.D{{Key: "$lt", Value: *f.Before}}})
+	}
+	cur, err := s.history().Find(ctx, filter,
+		options.Find().SetSort(bson.D{{Key: "_id", Value: -1}}).SetLimit(int64(f.Limit)),
+	)
+	if err != nil {
+		return nil, err
+	}
+	entries := []board.HistoryEntry{}
+	if err := cur.All(ctx, &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
