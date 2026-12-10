@@ -14,6 +14,7 @@ export function Dialog({
   title,
   children,
   footer,
+  after,
   className,
 }: {
   open: boolean;
@@ -21,6 +22,8 @@ export function Dialog({
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** Below the footer: secondary content, such as a history, that the buttons do not act on. */
+  after?: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -68,6 +71,7 @@ export function Dialog({
         </div>
         {children}
         {footer && <div className="flex justify-end gap-2">{footer}</div>}
+        {after}
       </div>
     </dialog>
   );

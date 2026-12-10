@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "@/lib/api";
+import { historyKeys } from "@/lib/history";
 import { itemKeys } from "@/lib/items";
 import { workItem } from "@/lib/items/test-data";
 import { projectKeys } from "@/lib/projects";
@@ -64,6 +65,16 @@ describe("applyEvent", () => {
     await applyEvent(change("item", "i1", 4), client);
     expect(client.getQueryState(itemKeys.project(P))?.isInvalidated).toBe(true);
     expect(client.getQueryState(sprintKeys.project(P))?.isInvalidated).toBe(false);
+  });
+
+  it("always invalidates the project's history, even for the tab's own write", async () => {
+    const client = clientWith();
+    client.setQueryData(historyKeys.list(P), { pages: [], pageParams: [] });
+    client.setQueryData(historyKeys.list(P, "i1"), { pages: [], pageParams: [] });
+    await applyEvent(change("item", "i1", 3), client);
+    expect(client.getQueryState(itemKeys.project(P))?.isInvalidated).toBe(false);
+    expect(client.getQueryState(historyKeys.list(P))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(historyKeys.list(P, "i1"))?.isInvalidated).toBe(true);
   });
 
   it("invalidates everything on resync", async () => {
