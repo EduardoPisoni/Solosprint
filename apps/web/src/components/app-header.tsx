@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { ApiStatus } from "@/components/api-status";
+import { LiveStatus } from "@/components/live-status";
 import { LogoMark } from "@/components/logo";
 
-/** The bar on every page: the way home, and whether the API is up. */
+/** The bar on every page: the way home, whether the API is up, and whether changes arrive live. */
 export function AppHeader() {
   return (
     <header className="border-b border-line">
@@ -11,7 +12,10 @@ export function AppHeader() {
           <LogoMark title="" aria-hidden className="size-7 text-brand" />
           <span className="font-display text-heading text-ink">Solosprint</span>
         </Link>
-        <ApiStatus />
+        <div className="flex items-center gap-2">
+          <LiveStatus />
+          <ApiStatus />
+        </div>
       </div>
     </header>
   );

@@ -58,6 +58,23 @@ Data fetching uses TanStack Query (`app/providers.tsx`). Queries don't
 retry 4xx; mutations never retry, since a blind retry of a write would
 only hit 412.
 
+## Live updates
+
+Each tab keeps one WebSocket to the API's change feed (`GET /events`,
+ADR-0004), opened by `LiveUpdates` in `app/providers.tsx`. Events only
+say what is stale: `lib/events` turns them into query invalidations, so
+data is always read through the REST API as above.
+
+- The socket goes straight to the API at `NEXT_PUBLIC_API_WS_URL`
+  (default `ws://localhost:8080/events`), not through the rewrite. It is
+  inlined at build time, and the API's `WEB_ORIGINS` must list this
+  app's origin.
+- A change the cache already holds at that version (a tab's own write,
+  read back) is skipped. On connect, reconnect and `resync` every query
+  is invalidated, since changes may have been missed.
+- It reconnects with backoff (1 s doubling to 30 s, with jitter), and at
+  once when the browser comes back online. The header shows the state.
+
 ## UI components
 
 `src/components/ui`: `Button`, `Field` with `Input` and `Textarea`,

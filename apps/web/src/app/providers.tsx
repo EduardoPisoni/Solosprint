@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/api";
+import { LiveUpdates } from "@/lib/events";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -24,5 +25,9 @@ function makeQueryClient() {
 export function Providers({ children }: { children: ReactNode }) {
   // One client per browser session, not per render.
   const [queryClient] = useState(makeQueryClient);
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <LiveUpdates>{children}</LiveUpdates>
+    </QueryClientProvider>
+  );
 }
