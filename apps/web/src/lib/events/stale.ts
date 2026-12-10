@@ -1,5 +1,6 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type { Schemas } from "@/lib/api";
+import { historyKeys } from "@/lib/history";
 import { itemKeys } from "@/lib/items";
 import { projectKeys } from "@/lib/projects";
 import { sprintKeys } from "@/lib/sprints";
@@ -43,10 +44,13 @@ export function staleQueryKeys(event: ChangeEvent, client: QueryClient): QueryKe
   }
 }
 
-/** Marks what an event makes stale; queries on screen are read again. */
+/**
+ * Marks what an event makes stale; queries on screen are read again. Every
+ * change also adds to the project's history, the tab's own writes
+ * included, so its history lists are always stale.
+ */
 export function applyEvent(event: Schemas["Event"], client: QueryClient): Promise<void> {
   if (event.type === "resync") return client.invalidateQueries();
-  return Promise.all(
-    staleQueryKeys(event, client).map((queryKey) => client.invalidateQueries({ queryKey })),
-  ).then(() => undefined);
+  const keys = [...staleQueryKeys(event, client), historyKeys.project(event.projectId)];
+  return Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey }))).then(() => undefined);
 }

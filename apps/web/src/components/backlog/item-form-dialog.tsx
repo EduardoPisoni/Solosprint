@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { HistoryList } from "@/components/history/history-list";
 import { Button, Dialog, ErrorNotice, Field, Input, Select, Textarea } from "@/components/ui";
 import { ApiError, type Schemas } from "@/lib/api";
 import {
@@ -72,6 +73,7 @@ export function ItemFormDialog({
             ? `Add under ${target.parent.key}`
             : "New item"
       }
+      after={editing && <ItemHistory project={project} item={editing} items={items} sprints={sprints} />}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -98,6 +100,39 @@ export function ItemFormDialog({
         />
       )}
     </Dialog>
+  );
+}
+
+/** The item's history, loaded when opened. */
+function ItemHistory({
+  project,
+  item,
+  items,
+  sprints,
+}: {
+  project: Project;
+  item: WorkItem;
+  items: readonly WorkItem[];
+  sprints: readonly Sprint[];
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="border-t border-line pt-4"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="w-fit cursor-pointer rounded-sm text-label text-ink">History</summary>
+      {open && (
+        <div className="max-h-72 overflow-y-auto pt-2">
+          <HistoryList
+            context={{ project, items, sprints }}
+            entityId={item.id}
+            emptyTitle="No history yet"
+          />
+        </div>
+      )}
+    </details>
   );
 }
 

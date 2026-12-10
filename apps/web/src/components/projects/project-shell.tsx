@@ -98,6 +98,7 @@ function ProjectTabs({ projectId }: { projectId: string }) {
     { href: `${base}/board`, label: "Board" },
     { href: `${base}/backlog`, label: "Backlog" },
     { href: `${base}/sprints`, label: "Sprints" },
+    { href: `${base}/activity`, label: "Activity" },
   ];
 
   return (
