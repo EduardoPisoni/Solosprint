@@ -9,17 +9,22 @@ backlog, boards with custom columns) and applies it to personal
 organization. Plan goals, break them into projects and tasks, run weekly
 sprints and watch your own burndown.
 
-> Status: early development. See the roadmap below.
+> Status: in development. The board, sprints, real time and history work;
+> reports come next. See the roadmap below.
 
-## Features (planned)
+## Features
 
-- Work item hierarchy: Epic → Feature → PBI → Task
+- Work item hierarchy: Epic → Feature → PBI → Task, with a drag-and-drop
+  backlog tree
 - **Configurable level labels**: call them Goal → Project → Deliverable → Task,
   or anything you like, per project
-- Sprints with burndown and velocity
-- Boards with custom status columns and workflow rules
+- Boards with custom status columns and WIP limits
+- Weekly sprints, with items planned into them
 - Real-time updates across tabs and devices
-- Full history of every change
+- Full history of every change, as a project activity feed and per item
+
+Planned: burndown and velocity, workflow rules, custom fields
+(see the roadmap).
 
 ## Tech stack
 
@@ -83,7 +88,7 @@ infra         Terraform (planned)
 
 - [x] Phase 0: foundation (repo, Docker, CI)
 - [x] Phase 1: MVP board (hierarchy, sprints, custom columns, configurable labels)
-- [ ] Phase 2: real time and history
+- [x] Phase 2: real time and history
 - [ ] Phase 3: reports, workflow rules, custom fields
 - [ ] Phase 4: quality, observability, security
 - [ ] Phase 5: deploy and v1.0
