@@ -229,6 +229,34 @@ export interface paths {
         patch: operations["updateSprint"];
         trace?: never;
     };
+    "/projects/{projectId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List history entries
+         * @description Changes to the project, its items and its sprints, newest first.
+         *     Each entry is one change to one document; entries written by one
+         *     request share an `actionId`. The log is append-only.
+         *
+         *     To read the next page, pass `nextBefore` from the previous answer
+         *     as `before`. A full page has `nextBefore` set even when nothing
+         *     older is left; the next page is then empty.
+         */
+        get: operations["listHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -403,6 +431,64 @@ export interface components {
             goal?: string;
             startDate?: components["schemas"]["Date"];
             endDate?: components["schemas"]["Date"];
+        };
+        HistoryEntry: {
+            id: components["schemas"]["Id"];
+            projectId: components["schemas"]["Id"];
+            /** @description Shared by every entry one request wrote. */
+            actionId: components["schemas"]["Id"];
+            /** Format: date-time */
+            at: string;
+            /** @description Who made the change. */
+            actorId: components["schemas"]["Id"];
+            /**
+             * @description `<kind>.<verb>`. A drag is an `item.updated` that changes
+             *     `rank`, `parentId` or `columnId`.
+             * @enum {string}
+             */
+            action: "project.created" | "project.updated" | "item.created" | "item.updated" | "item.deleted" | "sprint.created" | "sprint.updated" | "sprint.deleted";
+            entity: components["schemas"]["EntityRef"];
+            /**
+             * @description The fields an update changed; empty for a create or delete.
+             *     Fields that follow from others (`version`, timestamps,
+             *     `ancestors`) are not listed, so moving an item records only the
+             *     item, not its descendants.
+             */
+            changes: components["schemas"]["FieldChange"][];
+            /**
+             * @description The whole document a create made or a delete removed, as the
+             *     matching resource returns it; `null` for an update.
+             */
+            snapshot: components["schemas"]["Project"] | components["schemas"]["WorkItem"] | components["schemas"]["Sprint"] | null;
+        };
+        EntityRef: {
+            /** @enum {string} */
+            kind: "project" | "item" | "sprint";
+            id: components["schemas"]["Id"];
+            /**
+             * @description Readable id of an item, such as LIFE-42. Items only.
+             * @example LIFE-42
+             */
+            key?: string;
+            /**
+             * Format: int64
+             * @description The version the change left the document at; for a delete, its last version.
+             */
+            version: number;
+        };
+        FieldChange: {
+            /**
+             * @description A field of the entity, named as in its resource. Items:
+             *     `title`, `description`, `parentId`, `columnId`, `sprintId`,
+             *     `rank`, `estimate`, `completedAt`. Projects: `name`, `levels`,
+             *     `columns`. Sprints: `name`, `goal`, `startDate`, `endDate`.
+             * @example columnId
+             */
+            field: string;
+            /** @description The value before, in the resource's format; `null` when unset. */
+            from: unknown;
+            /** @description The value after, in the resource's format; `null` when unset. */
+            to: unknown;
         };
         /** @description RFC 9457 problem details. */
         Problem: {
@@ -1037,6 +1123,41 @@ export interface operations {
             412: components["responses"]["VersionConflict"];
             422: components["responses"]["Invalid"];
             428: components["responses"]["IfMatchRequired"];
+        };
+    };
+    listHistory: {
+        parameters: {
+            query?: {
+                /** @description Only entries about this project, item or sprint. */
+                entityId?: components["schemas"]["Id"];
+                /** @description Only entries older than this entry id. */
+                before?: components["schemas"]["Id"];
+                /** @description Page size. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        entries: components["schemas"]["HistoryEntry"][];
+                        /** @description Pass as `before` for the next page; `null` on the last one. */
+                        nextBefore: components["schemas"]["Id"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

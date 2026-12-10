@@ -1,6 +1,6 @@
 # ADR-0004: Real time and history
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-10
 
 ## Context
@@ -233,3 +233,17 @@ Phase 2 lands in this order, one pull request each:
   keeps change streams a direct feed of what happened". This ADR moves
   that role to the history log, where one action is one or more entries
   sharing an `actionId`.
+
+## Amendments
+
+### 2026-12-10: history storage details
+
+Implementing the history log settled two points:
+
+- **Transactions nest by joining.** Repository methods that already ran
+  their own transaction (moving or deleting a subtree, deleting a
+  sprint) now join the caller's when there is one, so the change and its
+  entries still commit as one.
+- **No stored `snapshot: null`.** Updates leave the field out of the
+  stored entry, because the Go driver cannot encode an empty raw
+  document. The API still returns `"snapshot": null` for them.

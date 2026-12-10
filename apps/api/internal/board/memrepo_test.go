@@ -1,8 +1,10 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ type memRepo struct {
 	projects map[bson.ObjectID]*Project
 	items    map[bson.ObjectID]*WorkItem
 	sprints  map[bson.ObjectID]*Sprint
+	history  []HistoryEntry
 	// beforeWrite, when set, runs before an item is stored; tests use it
 	// to act as a concurrent writer.
 	beforeWrite func(item *WorkItem)
@@ -48,8 +51,15 @@ func (m *memRepo) ListProjects(context.Context, bson.ObjectID) ([]Project, error
 	return nil, errors.New("not used")
 }
 
-func (m *memRepo) UpdateProject(context.Context, *Project, int64) error {
-	return errors.New("not used")
+func (m *memRepo) UpdateProject(_ context.Context, p *Project, expectedVersion int64) error {
+	stored, ok := m.projects[p.ID]
+	if !ok || stored.Version != expectedVersion {
+		return ErrVersionConflict
+	}
+	c := *p
+	c.ItemCounter = stored.ItemCounter
+	m.projects[p.ID] = &c
+	return nil
 }
 
 func (m *memRepo) NextItemNumber(_ context.Context, projectID bson.ObjectID) (int64, error) {
@@ -87,12 +97,17 @@ func (m *memRepo) GetItem(_ context.Context, projectID, id bson.ObjectID) (*Work
 	return &c, nil
 }
 
-func (m *memRepo) ListItems(_ context.Context, projectID bson.ObjectID, _ ItemFilter) ([]WorkItem, error) {
+// ListItems applies the filters the service itself uses: ancestor and
+// sprint.
+func (m *memRepo) ListItems(_ context.Context, projectID bson.ObjectID, f ItemFilter) ([]WorkItem, error) {
 	out := []WorkItem{}
 	for _, it := range m.items {
-		if it.ProjectID == projectID {
-			out = append(out, *it)
+		if it.ProjectID != projectID ||
+			f.AncestorID != nil && !slices.Contains(it.Ancestors, *f.AncestorID) ||
+			f.SprintID != nil && !sameID(it.SprintID, f.SprintID) {
+			continue
 		}
+		out = append(out, *it)
 	}
 	slices.SortFunc(out, func(a, b WorkItem) int { return strings.Compare(a.Rank, b.Rank) })
 	return out, nil
@@ -255,4 +270,36 @@ func (m *memRepo) DeleteSprint(_ context.Context, projectID, id bson.ObjectID, e
 		}
 	}
 	return nil
+}
+
+// InTransaction runs fn once. The service writes history last, so a
+// failed write leaves no entries behind, as a real rollback would.
+func (m *memRepo) InTransaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	return fn(ctx)
+}
+
+// InsertHistory checks that each entry encodes, as MongoDB would need,
+// but keeps the Go values so tests can compare them.
+func (m *memRepo) InsertHistory(_ context.Context, entries []HistoryEntry) error {
+	for _, e := range entries {
+		if _, err := bson.Marshal(e); err != nil {
+			return fmt.Errorf("encode history entry %s: %w", e.Action, err)
+		}
+	}
+	m.history = append(m.history, entries...)
+	return nil
+}
+
+func (m *memRepo) ListHistory(_ context.Context, projectID bson.ObjectID, f HistoryFilter) ([]HistoryEntry, error) {
+	out := []HistoryEntry{}
+	for i := len(m.history) - 1; i >= 0 && len(out) < f.Limit; i-- {
+		e := m.history[i]
+		if e.ProjectID != projectID ||
+			f.EntityID != nil && e.Entity.ID != *f.EntityID ||
+			f.Before != nil && bytes.Compare(e.ID[:], f.Before[:]) >= 0 {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }

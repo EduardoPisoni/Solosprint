@@ -59,7 +59,13 @@ func (s *Service) CreateSprint(ctx context.Context, ownerID, projectID bson.Obje
 	if err := s.checkNoOverlap(ctx, sp); err != nil {
 		return nil, err
 	}
-	if err := s.repo.InsertSprint(ctx, sp); err != nil {
+	err = s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+		if err := s.repo.InsertSprint(ctx, sp); err != nil {
+			return err
+		}
+		return rec.created(sprintRef(sp), sp)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return sp, nil
@@ -136,14 +142,22 @@ func (s *Service) UpdateSprint(ctx context.Context, ownerID, projectID, id bson.
 
 	updated.Version = version + 1
 	updated.UpdatedAt = s.timestamp()
-	if err := s.repo.UpdateSprint(ctx, &updated, version); err != nil {
+	err = s.record(ctx, ownerID, p.ID, updated.UpdatedAt, func(ctx context.Context, rec *recorder) error {
+		if err := s.repo.UpdateSprint(ctx, &updated, version); err != nil {
+			return err
+		}
+		rec.updated(sprintRef(&updated), sprintChanges(sp, &updated))
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &updated, nil
 }
 
 // DeleteSprint deletes a sprint if it is still at version. Its items go
-// back to the backlog in the same write.
+// back to the backlog in the same write, each with a history entry of its
+// own under the sprint's action.
 func (s *Service) DeleteSprint(ctx context.Context, ownerID, projectID, id bson.ObjectID, version int64) error {
 	p, err := s.repo.GetProject(ctx, ownerID, projectID)
 	if err != nil {
@@ -156,7 +170,28 @@ func (s *Service) DeleteSprint(ctx context.Context, ownerID, projectID, id bson.
 	if sp.Version != version {
 		return ErrVersionConflict
 	}
-	return s.repo.DeleteSprint(ctx, p.ID, sp.ID, version, s.timestamp())
+	now := s.timestamp()
+	return s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+		// Read in the transaction, so the entries match what is moved.
+		items, err := s.repo.ListItems(ctx, p.ID, ItemFilter{SprintID: &sp.ID})
+		if err != nil {
+			return err
+		}
+		if err := s.repo.DeleteSprint(ctx, p.ID, sp.ID, version, now); err != nil {
+			return err
+		}
+		if err := rec.deleted(sprintRef(sp), sp); err != nil {
+			return err
+		}
+		for i := range items {
+			before := &items[i]
+			after := *before
+			after.SprintID = nil
+			after.Version++
+			rec.updated(itemRef(&after), itemChanges(before, &after))
+		}
+		return nil
+	})
 }
 
 // checkNoOverlap returns an OverlapError if another sprint of the project

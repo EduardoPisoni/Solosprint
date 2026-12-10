@@ -216,3 +216,54 @@ func TestEnsureIndexesBackfillsRanks(t *testing.T) {
 		}
 	}
 }
+
+// A change and its history commit together: if anything in the
+// transaction fails, nothing is saved, including writes of methods that
+// join it with a transaction of their own (MoveItem here).
+func TestInTransactionRollsBackEverything(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p := &board.Project{ID: bson.NewObjectID(), OwnerID: board.DevOwnerID, Key: "LIFE", Name: "Goals", Version: 1}
+	if err := store.InsertProject(ctx, p); err != nil {
+		t.Fatalf("InsertProject: %v", err)
+	}
+	parent := &board.WorkItem{ID: bson.NewObjectID(), ProjectID: p.ID, Number: 1, Rank: "a0", Ancestors: []bson.ObjectID{}, Version: 1}
+	child := &board.WorkItem{ID: bson.NewObjectID(), ProjectID: p.ID, Number: 2, Rank: "a1", ParentID: &parent.ID, Ancestors: []bson.ObjectID{parent.ID}, Version: 1}
+	for _, it := range []*board.WorkItem{parent, child} {
+		if err := store.InsertItem(ctx, it); err != nil {
+			t.Fatalf("InsertItem: %v", err)
+		}
+	}
+
+	boom := errors.New("boom")
+	err := store.InTransaction(ctx, func(ctx context.Context) error {
+		moved := *parent
+		root := bson.NewObjectID()
+		moved.Ancestors, moved.Version = []bson.ObjectID{root}, 2
+		if err := store.MoveItem(ctx, &moved, 1); err != nil {
+			return err
+		}
+		entry := board.HistoryEntry{ID: bson.NewObjectID(), ProjectID: p.ID, Action: "item.updated", Changes: []board.FieldChange{}}
+		if err := store.InsertHistory(ctx, []board.HistoryEntry{entry}); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("InTransaction = %v, want boom", err)
+	}
+
+	for _, want := range []*board.WorkItem{parent, child} {
+		got, err := store.GetItem(ctx, p.ID, want.ID)
+		if err != nil {
+			t.Fatalf("GetItem: %v", err)
+		}
+		if got.Version != 1 || !slices.Equal(got.Ancestors, want.Ancestors) {
+			t.Fatalf("item %d after rollback: version %d, ancestors %v", want.Number, got.Version, got.Ancestors)
+		}
+	}
+	if entries, err := store.ListHistory(ctx, p.ID, board.HistoryFilter{Limit: 10}); err != nil || len(entries) != 0 {
+		t.Fatalf("history after rollback = %d entries, %v", len(entries), err)
+	}
+}

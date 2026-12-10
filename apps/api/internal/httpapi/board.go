@@ -30,6 +30,7 @@ func (h *boardHandlers) register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /projects/{projectId}/items/{itemId}", h.deleteItem)
 
 	h.registerSprints(mux)
+	h.registerHistory(mux)
 }
 
 func (h *boardHandlers) fail(w http.ResponseWriter, r *http.Request, err error) {
