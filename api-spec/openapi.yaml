@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Agile tooling, for a team of one.
 
@@ -11,7 +11,8 @@ info:
     `If-Match`; if the resource changed in the meantime the answer is
     `412 Precondition Failed`.
 
-    Every change is also recorded in the project's history (ADR-0004).
+    Every change is also recorded in the project's history, and pushed to
+    open tabs through `GET /events` (ADR-0004).
 servers:
   - url: http://localhost:8080
 tags:
@@ -20,6 +21,7 @@ tags:
   - name: items
   - name: sprints
   - name: history
+  - name: events
 paths:
   /health:
     get:
@@ -584,6 +586,40 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /events:
+    get:
+      tags: [events]
+      summary: Open the change feed (WebSocket)
+      description: |
+        Upgrades to a WebSocket on which the server pushes one JSON
+        `Event` per text message. Clients send nothing; writes go through
+        the REST API as usual.
+
+        Connect straight to the API, not through the web app's `/api/*`
+        rewrite. Browsers must send an `Origin` listed in the API's
+        `WEB_ORIGINS` setting, or the upgrade is refused with `403`.
+
+        A socket receives the changes of every project its owner has.
+        Events say what is stale, not what the data now is:
+
+        - On `change`, read the entity's data again, unless the copy held
+          already has `entity.version` or a newer one (as after the tab's
+          own write).
+        - On `resync`, on connect and on reconnect, read everything again:
+          changes may have been missed.
+
+        The server pings every 30 seconds. It closes with `1013` when the
+        client falls behind and `1001` when it shuts down; reconnect with
+        backoff in either case.
+      operationId: openEvents
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol. Messages follow the `Event` schema.
+        "403":
+          description: The `Origin` is not allowed.
+        "426":
+          description: Not a WebSocket upgrade request.
+
 components:
   parameters:
     ProjectId:
@@ -1098,6 +1134,55 @@ components:
           description: The value before, in the resource's format; `null` when unset.
         to:
           description: The value after, in the resource's format; `null` when unset.
+
+    Event:
+      description: A message on the `GET /events` WebSocket.
+      oneOf:
+        - $ref: "#/components/schemas/ChangeEvent"
+        - $ref: "#/components/schemas/ResyncEvent"
+      discriminator:
+        propertyName: type
+        mapping:
+          change: "#/components/schemas/ChangeEvent"
+          resync: "#/components/schemas/ResyncEvent"
+    ChangeEvent:
+      type: object
+      description: An entity changed. One is sent per history entry.
+      required: [type, projectId, actionId, action, entity]
+      properties:
+        type:
+          type: string
+          enum: [change]
+        projectId:
+          $ref: "#/components/schemas/Id"
+        actionId:
+          $ref: "#/components/schemas/Id"
+          description: Shared by the events of one request.
+        action:
+          type: string
+          description: As in `HistoryEntry.action`.
+          example: item.updated
+        entity:
+          type: object
+          required: [kind, id, version]
+          properties:
+            kind:
+              type: string
+              enum: [project, item, sprint]
+            id:
+              $ref: "#/components/schemas/Id"
+            version:
+              type: integer
+              format: int64
+              description: The version the change left the entity at; for a delete, its last version.
+    ResyncEvent:
+      type: object
+      description: Changes may have been missed; read everything again.
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [resync]
 
     Problem:
       type: object

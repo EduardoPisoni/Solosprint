@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
 )
 
 type fakePinger struct{ err error }
@@ -16,7 +18,7 @@ type fakePinger struct{ err error }
 func (f fakePinger) Ping(context.Context) error { return f.err }
 
 func newTestRouter(db Pinger) http.Handler {
-	return NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), db, nil)
+	return NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), db, nil, realtime.NewHub(realtime.DefaultBuffer), nil)
 }
 
 func TestRoutes(t *testing.T) {

@@ -257,6 +257,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open the change feed (WebSocket)
+         * @description Upgrades to a WebSocket on which the server pushes one JSON
+         *     `Event` per text message. Clients send nothing; writes go through
+         *     the REST API as usual.
+         *
+         *     Connect straight to the API, not through the web app's `/api/*`
+         *     rewrite. Browsers must send an `Origin` listed in the API's
+         *     `WEB_ORIGINS` setting, or the upgrade is refused with `403`.
+         *
+         *     A socket receives the changes of every project its owner has.
+         *     Events say what is stale, not what the data now is:
+         *
+         *     - On `change`, read the entity's data again, unless the copy held
+         *       already has `entity.version` or a newer one (as after the tab's
+         *       own write).
+         *     - On `resync`, on connect and on reconnect, read everything again:
+         *       changes may have been missed.
+         *
+         *     The server pings every 30 seconds. It closes with `1013` when the
+         *     client falls behind and `1001` when it shuts down; reconnect with
+         *     backoff in either case.
+         */
+        get: operations["openEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -489,6 +528,42 @@ export interface components {
             from: unknown;
             /** @description The value after, in the resource's format; `null` when unset. */
             to: unknown;
+        };
+        /** @description A message on the `GET /events` WebSocket. */
+        Event: components["schemas"]["ChangeEvent"] | components["schemas"]["ResyncEvent"];
+        /** @description An entity changed. One is sent per history entry. */
+        ChangeEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "change";
+            projectId: components["schemas"]["Id"];
+            /** @description Shared by the events of one request. */
+            actionId: components["schemas"]["Id"];
+            /**
+             * @description As in `HistoryEntry.action`.
+             * @example item.updated
+             */
+            action: string;
+            entity: {
+                /** @enum {string} */
+                kind: "project" | "item" | "sprint";
+                id: components["schemas"]["Id"];
+                /**
+                 * Format: int64
+                 * @description The version the change left the entity at; for a delete, its last version.
+                 */
+                version: number;
+            };
+        };
+        /** @description Changes may have been missed; read everything again. */
+        ResyncEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "resync";
         };
         /** @description RFC 9457 problem details. */
         Problem: {
@@ -1158,6 +1233,38 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    openEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. Messages follow the `Event` schema. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Origin` is not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a WebSocket upgrade request. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
 }

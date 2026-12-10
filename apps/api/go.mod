@@ -2,7 +2,10 @@ module github.com/EduardoPisoni/solosprint/apps/api
 
 go 1.25.0
 
-require go.mongodb.org/mongo-driver/v2 v2.10.1
+require (
+	github.com/coder/websocket v1.8.15
+	go.mongodb.org/mongo-driver/v2 v2.10.1
+)
 
 require (
 	github.com/klauspost/compress v1.20.3 // indirect

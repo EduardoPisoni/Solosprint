@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
 )
 
 // readyTimeout bounds the dependency check behind GET /ready.
@@ -21,14 +22,17 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// NewRouter builds the API handler with all routes and middleware.
-func NewRouter(logger *slog.Logger, db Pinger, svc *board.Service) http.Handler {
+// NewRouter builds the API handler with all routes and middleware. hub
+// feeds GET /events, which accepts sockets from webOrigins (full origins
+// such as http://localhost:3000).
+func NewRouter(logger *slog.Logger, db Pinger, svc *board.Service, hub *realtime.Hub, webOrigins []string) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("GET /ready", handleReady(logger, db))
 
 	(&boardHandlers{logger: logger, svc: svc}).register(mux)
+	mux.HandleFunc("GET /events", (&eventsHandler{logger: logger, hub: hub, origins: webOrigins}).serve)
 
 	return logRequests(logger, mux)
 }
@@ -63,6 +67,12 @@ type statusRecorder struct {
 func (r *statusRecorder) WriteHeader(status int) {
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap gives http.ResponseController and the WebSocket upgrade the
+// underlying writer, which can hijack the connection.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }
 
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {

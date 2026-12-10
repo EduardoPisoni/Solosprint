@@ -267,3 +267,66 @@ func TestInTransactionRollsBackEverything(t *testing.T) {
 		t.Fatalf("history after rollback = %d entries, %v", len(entries), err)
 	}
 }
+
+// The history stream yields new entries, light (no changes or snapshot),
+// and resumes after a token without repeating or skipping any.
+func TestWatchHistory(t *testing.T) {
+	store := newTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	stream, err := store.WatchHistory(ctx, nil)
+	if err != nil {
+		t.Fatalf("WatchHistory: %v", err)
+	}
+	projectID := bson.NewObjectID()
+	insert := func(action string) bson.ObjectID {
+		t.Helper()
+		e := board.HistoryEntry{
+			ID: bson.NewObjectID(), ProjectID: projectID, Action: action,
+			Changes:  []board.FieldChange{{Field: "title", From: "a", To: "b"}},
+			Snapshot: bson.Raw{5, 0, 0, 0, 0},
+		}
+		if err := store.InsertHistory(ctx, []board.HistoryEntry{e}); err != nil {
+			t.Fatalf("InsertHistory: %v", err)
+		}
+		return e.ID
+	}
+	next := func(s interface {
+		Next(context.Context) bool
+		Entry() (*board.HistoryEntry, error)
+		Err() error
+	}) *board.HistoryEntry {
+		t.Helper()
+		if !s.Next(ctx) {
+			t.Fatalf("stream ended: %v", s.Err())
+		}
+		e, err := s.Entry()
+		if err != nil {
+			t.Fatalf("Entry: %v", err)
+		}
+		return e
+	}
+
+	first := insert("item.created")
+	got := next(stream)
+	if got.ID != first || got.Action != "item.created" || got.ProjectID != projectID {
+		t.Fatalf("entry = %+v", got)
+	}
+	if got.Changes != nil || got.Snapshot != nil {
+		t.Fatalf("entry carries changes %v and snapshot %v; want neither", got.Changes, got.Snapshot)
+	}
+	token := stream.ResumeToken()
+	_ = stream.Close(ctx)
+
+	// Written while no stream is open.
+	second := insert("item.updated")
+	resumed, err := store.WatchHistory(ctx, token)
+	if err != nil {
+		t.Fatalf("WatchHistory after token: %v", err)
+	}
+	defer func() { _ = resumed.Close(ctx) }()
+	if got := next(resumed); got.ID != second {
+		t.Fatalf("resumed with %s, want %s", got.ID.Hex(), second.Hex())
+	}
+}

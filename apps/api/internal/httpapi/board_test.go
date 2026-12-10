@@ -18,6 +18,7 @@ import (
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/mongodb"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
 )
 
 // These tests run the full stack (handlers, service, repository) against a
@@ -54,8 +55,31 @@ func newAPI(t *testing.T) apiClient {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return apiClient{t: t, h: NewRouter(logger, store, board.NewService(store, time.Now))}
+	hub := realtime.NewHub(realtime.DefaultBuffer)
+	watchCtx, stopWatching := context.WithCancel(context.Background())
+	watcher := realtime.NewWatcher(store, hub, logger)
+	watcherDone := make(chan struct{})
+	go func() {
+		watcher.Run(watchCtx)
+		close(watcherDone)
+	}()
+	// Registered after the database cleanup, so it runs first.
+	t.Cleanup(func() {
+		stopWatching()
+		hub.Close()
+		<-watcherDone
+	})
+	select {
+	case <-watcher.Ready():
+	case <-ctx.Done():
+		t.Fatalf("history stream did not open: %v", ctx.Err())
+	}
+
+	return apiClient{t: t, h: NewRouter(logger, store, board.NewService(store, time.Now), hub, []string{testWebOrigin})}
 }
+
+// testWebOrigin is the web origin the test router accepts sockets from.
+const testWebOrigin = "http://web.test"
 
 // do sends a request. headers are name/value pairs.
 func (c apiClient) do(method, path string, body any, headers ...string) *httptest.ResponseRecorder {
