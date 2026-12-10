@@ -16,6 +16,7 @@ import (
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/config"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/httpapi"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/mongodb"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
 )
 
 func main() {
@@ -60,9 +61,17 @@ func run(logger *slog.Logger) error {
 
 	svc := board.NewService(store, time.Now)
 
+	// One history stream for this instance, shared by every socket.
+	hub := realtime.NewHub(realtime.DefaultBuffer)
+	watcherDone := make(chan struct{})
+	go func() {
+		realtime.NewWatcher(store, hub, logger).Run(ctx)
+		close(watcherDone)
+	}()
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           httpapi.NewRouter(logger, store, svc),
+		Handler:           httpapi.NewRouter(logger, store, svc, hub, cfg.WebOrigins),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -84,5 +93,13 @@ func run(logger *slog.Logger) error {
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	// Sockets are hijacked connections, which Shutdown does not track:
+	// close them through the hub and wait for their goodbyes.
+	hub.Close()
+	err = srv.Shutdown(shutdownCtx)
+	if werr := hub.Wait(shutdownCtx); werr != nil {
+		logger.Warn("websockets still open at shutdown", "error", werr)
+	}
+	<-watcherDone
+	return err
 }
