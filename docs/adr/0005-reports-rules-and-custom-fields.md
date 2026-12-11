@@ -1,6 +1,6 @@
 # ADR-0005: Reports, workflow rules and custom fields
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-11
 
 ## Context
