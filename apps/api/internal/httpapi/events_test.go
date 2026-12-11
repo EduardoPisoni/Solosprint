@@ -42,7 +42,7 @@ func readMessage(t *testing.T, conn *websocket.Conn) realtime.Message {
 // Browsers do not apply CORS to WebSockets, so the API checks the origin.
 func TestEventsRefuseOtherOrigins(t *testing.T) {
 	hub := realtime.NewHub(realtime.DefaultBuffer)
-	router := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fakePinger{}, nil, hub, []string{"http://web.test"})
+	router := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fakePinger{}, nil, nil, hub, []string{"http://web.test"})
 
 	_, resp, err := dialEvents(t, router, "http://evil.test")
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {

@@ -133,6 +133,50 @@ func (s *Service) ListHistory(ctx context.Context, ownerID, projectID bson.Objec
 	return entries, nil
 }
 
+// ReportData is what reports replay (ADR-0005): a project's items as they
+// are now, and its history since some time, newest first.
+type ReportData struct {
+	Project *Project
+	Items   []WorkItem
+	History []HistoryEntry
+}
+
+// ReportData reads the items of one of the owner's projects and its
+// history since the given time. Both are read in one transaction, so no
+// write falls between them: every change the items show has its entry,
+// and every entry's change is in the items.
+func (s *Service) ReportData(ctx context.Context, ownerID, projectID bson.ObjectID, since time.Time) (*ReportData, error) {
+	var data *ReportData
+	err := s.repo.InTransaction(ctx, func(ctx context.Context) error {
+		p, err := s.repo.GetProject(ctx, ownerID, projectID)
+		if err != nil {
+			return err
+		}
+		items, err := s.repo.ListItems(ctx, p.ID, ItemFilter{})
+		if err != nil {
+			return err
+		}
+		entries, err := s.repo.HistorySince(ctx, p.ID, since)
+		if err != nil {
+			return err
+		}
+		data = &ReportData{Project: p, Items: items, History: entries}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range data.Items {
+		data.Items[i].Key = itemKey(data.Project.Key, data.Items[i].Number)
+	}
+	for i := range data.History {
+		if e := &data.History[i]; e.Entity.Kind == KindItem {
+			e.Entity.Key = itemKey(data.Project.Key, e.Entity.Number)
+		}
+	}
+	return data, nil
+}
+
 // recorder collects the history entries of one request.
 type recorder struct {
 	ownerID   bson.ObjectID

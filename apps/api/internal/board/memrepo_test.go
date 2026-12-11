@@ -290,6 +290,16 @@ func (m *memRepo) InsertHistory(_ context.Context, entries []HistoryEntry) error
 	return nil
 }
 
+func (m *memRepo) HistorySince(_ context.Context, projectID bson.ObjectID, since time.Time) ([]HistoryEntry, error) {
+	out := []HistoryEntry{}
+	for i := len(m.history) - 1; i >= 0; i-- {
+		if e := m.history[i]; e.ProjectID == projectID && !e.At.Before(since) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (m *memRepo) ListHistory(_ context.Context, projectID bson.ObjectID, f HistoryFilter) ([]HistoryEntry, error) {
 	out := []HistoryEntry{}
 	for i := len(m.history) - 1; i >= 0 && len(out) < f.Limit; i-- {

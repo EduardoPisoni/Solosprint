@@ -12,6 +12,7 @@ import (
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/report"
 )
 
 // readyTimeout bounds the dependency check behind GET /ready.
@@ -22,16 +23,17 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// NewRouter builds the API handler with all routes and middleware. hub
+// NewRouter builds the API handler with all routes and middleware.
+// reports serves the report routes from svc's data (ADR-0005). hub
 // feeds GET /events, which accepts sockets from webOrigins (full origins
 // such as http://localhost:3000).
-func NewRouter(logger *slog.Logger, db Pinger, svc *board.Service, hub *realtime.Hub, webOrigins []string) http.Handler {
+func NewRouter(logger *slog.Logger, db Pinger, svc *board.Service, reports *report.Service, hub *realtime.Hub, webOrigins []string) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("GET /ready", handleReady(logger, db))
 
-	(&boardHandlers{logger: logger, svc: svc}).register(mux)
+	(&boardHandlers{logger: logger, svc: svc, reports: reports}).register(mux)
 	mux.HandleFunc("GET /events", (&eventsHandler{logger: logger, hub: hub, origins: webOrigins}).serve)
 
 	return logRequests(logger, mux)

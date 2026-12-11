@@ -8,13 +8,15 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/report"
 )
 
-// boardHandlers serves projects and work items. Until accounts exist every
+// boardHandlers serves projects, work items and their reports. Until accounts exist every
 // request acts as board.DevOwnerID.
 type boardHandlers struct {
-	logger *slog.Logger
-	svc    *board.Service
+	logger  *slog.Logger
+	svc     *board.Service
+	reports *report.Service
 }
 
 func (h *boardHandlers) register(mux *http.ServeMux) {
@@ -31,6 +33,7 @@ func (h *boardHandlers) register(mux *http.ServeMux) {
 
 	h.registerSprints(mux)
 	h.registerHistory(mux)
+	h.registerReports(mux)
 }
 
 func (h *boardHandlers) fail(w http.ResponseWriter, r *http.Request, err error) {

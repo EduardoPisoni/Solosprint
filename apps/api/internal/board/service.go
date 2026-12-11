@@ -81,6 +81,10 @@ type Repository interface {
 	// ListHistory returns the project's entries matching f, newest first,
 	// at most f.Limit of them.
 	ListHistory(ctx context.Context, projectID bson.ObjectID, f HistoryFilter) ([]HistoryEntry, error)
+	// HistorySince returns every entry of the project written at or after
+	// since, newest first. It may also return a few entries from up to a
+	// second before since.
+	HistorySince(ctx context.Context, projectID bson.ObjectID, since time.Time) ([]HistoryEntry, error)
 }
 
 // Service applies the board rules on top of a Repository.
