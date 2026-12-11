@@ -70,7 +70,8 @@ data is always read through the REST API as above.
   inlined at build time, and the API's `WEB_ORIGINS` must list this
   app's origin.
 - A change the cache already holds at that version (a tab's own write,
-  read back) is skipped. On connect, reconnect and `resync` every query
+  read back) is skipped. History and reports are read again on every
+  change, since every change adds to them. On connect, reconnect and `resync` every query
   is invalidated, since changes may have been missed.
 - It reconnects with backoff (1 s doubling to 30 s, with jitter), and at
   once when the browser comes back online. The header shows the state.
@@ -119,6 +120,12 @@ instead of Tailwind's palette. Details and the full list:
   change its parent. The drop always respects the level rule (a parent sits
   higher than its child) and shows at once, before the API answers. The
   drop logic is in `src/lib/items/dnd.ts`.
+- `/projects/[projectId]/reports`: burndown of a sprint (`?sprint=` picks
+  one) and velocity of the last finished sprints, in points or items
+  (ADR-0005). The API computes both; days end at midnight in the
+  browser's time zone. The charts are plain SVG (`components/reports`),
+  each with a keyboard-readable tooltip and a table view; the data
+  shaping lives in `src/lib/reports`.
 
 ## Planned
 
