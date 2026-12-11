@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Solosprint API
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Agile tooling, for a team of one.
 
@@ -12,7 +12,8 @@ info:
     `412 Precondition Failed`.
 
     Every change is also recorded in the project's history, and pushed to
-    open tabs through `GET /events` (ADR-0004).
+    open tabs through `GET /events` (ADR-0004). Reports (burndown,
+    velocity) are computed from that history on every request (ADR-0005).
 servers:
   - url: http://localhost:8080
 tags:
@@ -21,6 +22,7 @@ tags:
   - name: items
   - name: sprints
   - name: history
+  - name: reports
   - name: events
 paths:
   /health:
@@ -586,6 +588,80 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /projects/{projectId}/sprints/{sprintId}/burndown:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - name: sprintId
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    get:
+      tags: [reports]
+      summary: Get a sprint's burndown
+      description: |
+        The sprint's scope and what is done, at the end of each of its
+        days in `tz`. Days after today are `null`; remaining work is
+        `scope - done`.
+
+        An item counts when it is planned into the sprint and none of its
+        descendants is: the finest level planned is what burns down. Its
+        estimate gives its points; an item without one adds 0 points but
+        still counts as an item. An item is done when `completedAt` is set.
+      operationId: getBurndown
+      parameters:
+        - $ref: "#/components/parameters/TimeZone"
+      responses:
+        "200":
+          description: The burndown.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Burndown"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /projects/{projectId}/velocity:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [reports]
+      summary: Get the project's velocity
+      description: |
+        What the last finished sprints committed to and completed, oldest
+        first. A sprint is finished when its end date is before today in
+        `tz`. Items count as in the burndown.
+      operationId: getVelocity
+      parameters:
+        - $ref: "#/components/parameters/TimeZone"
+        - name: limit
+          in: query
+          description: How many finished sprints, counting back from the latest.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 6
+      responses:
+        "200":
+          description: The velocity of each sprint.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sprints]
+                properties:
+                  sprints:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SprintVelocity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /events:
     get:
       tags: [events]
@@ -628,6 +704,16 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/Id"
+    TimeZone:
+      name: tz
+      in: query
+      description: |
+        The IANA time zone whose midnights end the days, such as
+        `America/Sao_Paulo`. Send the user's zone; `Local` is refused.
+      schema:
+        type: string
+        default: UTC
+        example: America/Sao_Paulo
     IfMatch:
       name: If-Match
       in: header
@@ -1134,6 +1220,74 @@ components:
           description: The value before, in the resource's format; `null` when unset.
         to:
           description: The value after, in the resource's format; `null` when unset.
+
+    Burndown:
+      type: object
+      required: [sprintId, days, ignoredEstimates]
+      properties:
+        sprintId:
+          $ref: "#/components/schemas/Id"
+        days:
+          type: array
+          description: Every day of the sprint, in order.
+          items:
+            $ref: "#/components/schemas/BurndownDay"
+        ignoredEstimates:
+          type: array
+          description: |
+            Items planned into the sprint whose estimate does not count,
+            because some of their descendants are planned too. As of the
+            last day so far, or now for a sprint that has not started.
+          items:
+            $ref: "#/components/schemas/ItemRef"
+    BurndownDay:
+      type: object
+      description: The sprint at the end of one day. The numbers are `null` for days after today.
+      required: [date, scopePoints, donePoints, scopeItems, doneItems]
+      properties:
+        date:
+          $ref: "#/components/schemas/Date"
+        scopePoints:
+          type: [number, "null"]
+          description: Sum of the estimates of the items that count.
+        donePoints:
+          type: [number, "null"]
+          description: Sum of the estimates of the items that count and are done.
+        scopeItems:
+          type: [integer, "null"]
+        doneItems:
+          type: [integer, "null"]
+    ItemRef:
+      type: object
+      required: [id, key]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        key:
+          type: string
+          example: LIFE-12
+    SprintVelocity:
+      type: object
+      required: [sprintId, name, startDate, endDate, committedPoints, completedPoints, committedItems, completedItems]
+      properties:
+        sprintId:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+        startDate:
+          $ref: "#/components/schemas/Date"
+        endDate:
+          $ref: "#/components/schemas/Date"
+        committedPoints:
+          type: number
+          description: The scope at the end of the sprint's first day; planning often happens on day one.
+        completedPoints:
+          type: number
+          description: What counted and was done at the end of the sprint's last day.
+        committedItems:
+          type: integer
+        completedItems:
+          type: integer
 
     Event:
       description: A message on the `GET /events` WebSocket.

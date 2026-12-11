@@ -11,12 +11,16 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	// Report time zones come from the request; embed the zone database
+	// so they resolve whatever the image ships.
+	_ "time/tzdata"
 
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/config"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/httpapi"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/mongodb"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/report"
 )
 
 func main() {
@@ -60,6 +64,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	svc := board.NewService(store, time.Now)
+	reports := report.NewService(svc, time.Now)
 
 	// One history stream for this instance, shared by every socket.
 	hub := realtime.NewHub(realtime.DefaultBuffer)
@@ -71,7 +76,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           httpapi.NewRouter(logger, store, svc, hub, cfg.WebOrigins),
+		Handler:           httpapi.NewRouter(logger, store, svc, reports, hub, cfg.WebOrigins),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

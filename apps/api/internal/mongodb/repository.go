@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strings"
@@ -570,4 +571,33 @@ func (s *Store) ListHistory(ctx context.Context, projectID bson.ObjectID, f boar
 		return nil, err
 	}
 	return entries, nil
+}
+
+// HistorySince returns a project's entries written at or after since,
+// newest first. It ranges over entry ids, whose time is in whole seconds,
+// so it serves from the { projectId, _id } index and may include entries
+// from up to a second before since.
+func (s *Store) HistorySince(ctx context.Context, projectID bson.ObjectID, since time.Time) ([]board.HistoryEntry, error) {
+	filter := bson.D{
+		{Key: "projectId", Value: projectID},
+		{Key: "_id", Value: bson.D{{Key: "$gte", Value: lowestObjectIDAt(since)}}},
+	}
+	cur, err := s.history().Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "_id", Value: -1}}))
+	if err != nil {
+		return nil, err
+	}
+	entries := []board.HistoryEntry{}
+	if err := cur.All(ctx, &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// lowestObjectIDAt is the smallest id with t's second: the timestamp and
+// zeros. bson.NewObjectIDFromTimestamp fills the rest like a new id, which
+// would sort after ids made earlier in that second.
+func lowestObjectIDAt(t time.Time) bson.ObjectID {
+	var id bson.ObjectID
+	binary.BigEndian.PutUint32(id[:4], uint32(t.Unix()))
+	return id
 }

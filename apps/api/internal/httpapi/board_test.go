@@ -19,6 +19,7 @@ import (
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/board"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/mongodb"
 	"github.com/EduardoPisoni/solosprint/apps/api/internal/realtime"
+	"github.com/EduardoPisoni/solosprint/apps/api/internal/report"
 )
 
 // These tests run the full stack (handlers, service, repository) against a
@@ -75,7 +76,8 @@ func newAPI(t *testing.T) apiClient {
 		t.Fatalf("history stream did not open: %v", ctx.Err())
 	}
 
-	return apiClient{t: t, h: NewRouter(logger, store, board.NewService(store, time.Now), hub, []string{testWebOrigin})}
+	svc := board.NewService(store, time.Now)
+	return apiClient{t: t, h: NewRouter(logger, store, svc, report.NewService(svc, time.Now), hub, []string{testWebOrigin})}
 }
 
 // testWebOrigin is the web origin the test router accepts sockets from.

@@ -330,3 +330,37 @@ func TestWatchHistory(t *testing.T) {
 		t.Fatalf("resumed with %s, want %s", got.ID.Hex(), second.Hex())
 	}
 }
+
+// HistorySince ranges over entry ids, whose time is in whole seconds.
+func TestHistorySince(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	projectID, other := bson.NewObjectID(), bson.NewObjectID()
+	base := time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC)
+
+	entry := func(project bson.ObjectID, at time.Time) board.HistoryEntry {
+		// An id with the entry's time, as NewObjectID would give then.
+		id, unique := bson.NewObjectIDFromTimestamp(at), bson.NewObjectID()
+		copy(id[4:], unique[4:])
+		return board.HistoryEntry{ID: id, ProjectID: project, At: at, Action: "item.updated", Changes: []board.FieldChange{}}
+	}
+	old := entry(projectID, base.Add(-time.Hour))
+	first := entry(projectID, base)
+	second := entry(projectID, base.Add(time.Hour))
+	if err := store.InsertHistory(ctx, []board.HistoryEntry{old, first, second, entry(other, base)}); err != nil {
+		t.Fatalf("InsertHistory: %v", err)
+	}
+
+	got, err := store.HistorySince(ctx, projectID, base.Add(500*time.Millisecond))
+	if err != nil {
+		t.Fatalf("HistorySince: %v", err)
+	}
+	ids := make([]bson.ObjectID, len(got))
+	for i, e := range got {
+		ids[i] = e.ID
+	}
+	// first is half a second early: within the second the ids round to.
+	if want := []bson.ObjectID{second.ID, first.ID}; !slices.Equal(ids, want) {
+		t.Fatalf("ids = %v, want %v", ids, want)
+	}
+}

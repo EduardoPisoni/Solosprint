@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -241,6 +242,47 @@ func TestListHistory(t *testing.T) {
 		t.Fatalf("limit too high: err = %v", err)
 	}
 	if _, err := f.svc.ListHistory(ctx, bson.NewObjectID(), f.p.ID, HistoryFilter{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another owner: err = %v", err)
+	}
+}
+
+func TestReportData(t *testing.T) {
+	f := newFixture(t, "A", "B")
+	ctx := context.Background()
+	// The service stores times to the millisecond.
+	since := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
+	f.svc.now = func() time.Time { return since }
+
+	a, title := f.items["A"], "A2"
+	if _, err := f.svc.UpdateItem(ctx, DevOwnerID, f.p.ID, a.ID, a.Version, ItemPatch{Title: &title}); err != nil {
+		t.Fatalf("UpdateItem: %v", err)
+	}
+	c, err := f.svc.CreateItem(ctx, DevOwnerID, f.p.ID, NewItem{Level: 3, Title: "C"})
+	if err != nil {
+		t.Fatalf("CreateItem: %v", err)
+	}
+
+	data, err := f.svc.ReportData(ctx, DevOwnerID, f.p.ID, since)
+	if err != nil {
+		t.Fatalf("ReportData: %v", err)
+	}
+	if data.Project.ID != f.p.ID {
+		t.Fatalf("project = %s", data.Project.ID.Hex())
+	}
+	keys := []string{}
+	for _, it := range data.Items {
+		keys = append(keys, it.Key)
+	}
+	if want := []string{"LIFE-1", "LIFE-2", "LIFE-3"}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("item keys = %v, want %v", keys, want)
+	}
+	// Only the entries from since on, newest first, with item keys.
+	wantActions(t, data.History, "item.created", "item.updated")
+	if data.History[0].Entity.ID != c.ID || data.History[0].Entity.Key != "LIFE-3" || data.History[1].Entity.Key != "LIFE-1" {
+		t.Fatalf("entities = %+v, %+v", data.History[0].Entity, data.History[1].Entity)
+	}
+
+	if _, err := f.svc.ReportData(ctx, bson.NewObjectID(), f.p.ID, since); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another owner: err = %v", err)
 	}
 }

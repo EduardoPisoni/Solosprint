@@ -257,6 +257,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{projectId}/sprints/{sprintId}/burndown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sprintId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a sprint's burndown
+         * @description The sprint's scope and what is done, at the end of each of its
+         *     days in `tz`. Days after today are `null`; remaining work is
+         *     `scope - done`.
+         *
+         *     An item counts when it is planned into the sprint and none of its
+         *     descendants is: the finest level planned is what burns down. Its
+         *     estimate gives its points; an item without one adds 0 points but
+         *     still counts as an item. An item is done when `completedAt` is set.
+         */
+        get: operations["getBurndown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/velocity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the project's velocity
+         * @description What the last finished sprints committed to and completed, oldest
+         *     first. A sprint is finished when its end date is before today in
+         *     `tz`. Items count as in the burndown.
+         */
+        get: operations["getVelocity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -529,6 +583,44 @@ export interface components {
             /** @description The value after, in the resource's format; `null` when unset. */
             to: unknown;
         };
+        Burndown: {
+            sprintId: components["schemas"]["Id"];
+            /** @description Every day of the sprint, in order. */
+            days: components["schemas"]["BurndownDay"][];
+            /**
+             * @description Items planned into the sprint whose estimate does not count,
+             *     because some of their descendants are planned too. As of the
+             *     last day so far, or now for a sprint that has not started.
+             */
+            ignoredEstimates: components["schemas"]["ItemRef"][];
+        };
+        /** @description The sprint at the end of one day. The numbers are `null` for days after today. */
+        BurndownDay: {
+            date: components["schemas"]["Date"];
+            /** @description Sum of the estimates of the items that count. */
+            scopePoints: number | null;
+            /** @description Sum of the estimates of the items that count and are done. */
+            donePoints: number | null;
+            scopeItems: number | null;
+            doneItems: number | null;
+        };
+        ItemRef: {
+            id: components["schemas"]["Id"];
+            /** @example LIFE-12 */
+            key: string;
+        };
+        SprintVelocity: {
+            sprintId: components["schemas"]["Id"];
+            name: string;
+            startDate: components["schemas"]["Date"];
+            endDate: components["schemas"]["Date"];
+            /** @description The scope at the end of the sprint's first day; planning often happens on day one. */
+            committedPoints: number;
+            /** @description What counted and was done at the end of the sprint's last day. */
+            completedPoints: number;
+            committedItems: number;
+            completedItems: number;
+        };
         /** @description A message on the `GET /events` WebSocket. */
         Event: components["schemas"]["ChangeEvent"] | components["schemas"]["ResyncEvent"];
         /** @description An entity changed. One is sent per history entry. */
@@ -647,6 +739,11 @@ export interface components {
     };
     parameters: {
         ProjectId: components["schemas"]["Id"];
+        /**
+         * @description The IANA time zone whose midnights end the days, such as
+         *     `America/Sao_Paulo`. Send the user's zone; `Local` is refused.
+         */
+        TimeZone: string;
         /** @description The ETag from the last read of the resource, e.g. `"3"`. */
         IfMatch: string;
     };
@@ -1228,6 +1325,71 @@ export interface operations {
                         entries: components["schemas"]["HistoryEntry"][];
                         /** @description Pass as `before` for the next page; `null` on the last one. */
                         nextBefore: components["schemas"]["Id"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getBurndown: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The IANA time zone whose midnights end the days, such as
+                 *     `America/Sao_Paulo`. Send the user's zone; `Local` is refused.
+                 */
+                tz?: components["parameters"]["TimeZone"];
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sprintId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The burndown. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Burndown"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getVelocity: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The IANA time zone whose midnights end the days, such as
+                 *     `America/Sao_Paulo`. Send the user's zone; `Local` is refused.
+                 */
+                tz?: components["parameters"]["TimeZone"];
+                /** @description How many finished sprints, counting back from the latest. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The velocity of each sprint. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sprints: components["schemas"]["SprintVelocity"][];
                     };
                 };
             };
