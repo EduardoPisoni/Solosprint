@@ -3,6 +3,7 @@ import type { Schemas } from "@/lib/api";
 import { historyKeys } from "@/lib/history";
 import { itemKeys } from "@/lib/items";
 import { projectKeys } from "@/lib/projects";
+import { reportKeys } from "@/lib/reports";
 import { sprintKeys } from "@/lib/sprints";
 
 type ChangeEvent = Schemas["ChangeEvent"];
@@ -47,10 +48,15 @@ export function staleQueryKeys(event: ChangeEvent, client: QueryClient): QueryKe
 /**
  * Marks what an event makes stale; queries on screen are read again. Every
  * change also adds to the project's history, the tab's own writes
- * included, so its history lists are always stale.
+ * included, so its history lists are always stale, and so are its reports,
+ * which are computed from that history (ADR-0005).
  */
 export function applyEvent(event: Schemas["Event"], client: QueryClient): Promise<void> {
   if (event.type === "resync") return client.invalidateQueries();
-  const keys = [...staleQueryKeys(event, client), historyKeys.project(event.projectId)];
+  const keys = [
+    ...staleQueryKeys(event, client),
+    historyKeys.project(event.projectId),
+    reportKeys.project(event.projectId),
+  ];
   return Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey }))).then(() => undefined);
 }

@@ -98,11 +98,15 @@ function ProjectTabs({ projectId }: { projectId: string }) {
     { href: `${base}/board`, label: "Board" },
     { href: `${base}/backlog`, label: "Backlog" },
     { href: `${base}/sprints`, label: "Sprints" },
+    { href: `${base}/reports`, label: "Reports" },
     { href: `${base}/activity`, label: "Activity" },
   ];
 
   return (
-    <nav aria-label="Project" className="flex gap-1 border-b border-line">
+    // Scrolls sideways on narrow screens rather than widening the page. The
+    // bottom rule is an inset shadow, which the current tab's border covers
+    // without overflowing the scroll box.
+    <nav aria-label="Project" className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]">
       {tabs.map((tab) => {
         const current = pathname === tab.href;
         return (
@@ -111,7 +115,7 @@ function ProjectTabs({ projectId }: { projectId: string }) {
             href={tab.href}
             aria-current={current ? "page" : undefined}
             className={cx(
-              "-mb-px border-b-2 px-3 py-2 text-body transition-colors duration-[120ms]",
+              "shrink-0 border-b-2 px-3 py-2 text-body whitespace-nowrap transition-colors duration-[120ms]",
               current ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink",
             )}
           >

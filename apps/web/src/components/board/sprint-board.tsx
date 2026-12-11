@@ -22,7 +22,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ItemFormDialog, type ItemDialogTarget } from "@/components/backlog/item-form-dialog";
 import { useCurrentProject } from "@/components/projects/project-shell";
-import { Button, EmptyState, ErrorNotice, Select, Spinner } from "@/components/ui";
+import { SprintPicker } from "@/components/sprints/sprint-picker";
+import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
 import { ApiError, type Schemas } from "@/lib/api";
 import {
   adjacentColumn,
@@ -155,32 +156,6 @@ function BoardView({ project }: { project: Project }) {
         />
       )}
     </section>
-  );
-}
-
-function SprintPicker({
-  sprints,
-  today,
-  value,
-  onChange,
-}: {
-  sprints: readonly Sprint[];
-  today: string;
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  // Latest first: the sprints worth switching to are at the top.
-  const sorted = [...sprints].sort((a, b) => (a.startDate > b.startDate ? -1 : 1));
-  return (
-    <div className="w-56">
-      <Select aria-label="Sprint" value={value} onChange={(e) => onChange(e.target.value)}>
-        {sorted.map((s) => (
-          <option key={s.id} value={s.id}>
-            {`${s.name} · ${statusLabel[sprintStatus(s, today)]}`}
-          </option>
-        ))}
-      </Select>
-    </div>
   );
 }
 

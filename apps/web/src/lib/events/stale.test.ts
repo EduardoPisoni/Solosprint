@@ -5,6 +5,7 @@ import { historyKeys } from "@/lib/history";
 import { itemKeys } from "@/lib/items";
 import { workItem } from "@/lib/items/test-data";
 import { projectKeys } from "@/lib/projects";
+import { reportKeys } from "@/lib/reports";
 import { sprintKeys } from "@/lib/sprints";
 import { sprint } from "@/lib/sprints/test-data";
 import { applyEvent, staleQueryKeys } from "./stale";
@@ -75,6 +76,17 @@ describe("applyEvent", () => {
     expect(client.getQueryState(itemKeys.project(P))?.isInvalidated).toBe(false);
     expect(client.getQueryState(historyKeys.list(P))?.isInvalidated).toBe(true);
     expect(client.getQueryState(historyKeys.list(P, "i1"))?.isInvalidated).toBe(true);
+  });
+
+  it("always invalidates the project's reports, which follow from its history", async () => {
+    const client = clientWith();
+    client.setQueryData(reportKeys.burndown(P, "s1", "UTC"), { sprintId: "s1", days: [], ignoredEstimates: [] });
+    client.setQueryData(reportKeys.velocity(P, "UTC"), []);
+    client.setQueryData(reportKeys.velocity("another", "UTC"), []);
+    await applyEvent(change("item", "i1", 3), client);
+    expect(client.getQueryState(reportKeys.burndown(P, "s1", "UTC"))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(reportKeys.velocity(P, "UTC"))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(reportKeys.velocity("another", "UTC"))?.isInvalidated).toBe(false);
   });
 
   it("invalidates everything on resync", async () => {
