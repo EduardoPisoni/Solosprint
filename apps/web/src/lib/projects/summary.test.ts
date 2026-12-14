@@ -12,6 +12,7 @@ const project: Schemas["Project"] = {
     { id: "c2", name: "Doing", category: "in_progress", wipLimit: 1 },
     { id: "c3", name: "Done", category: "done" },
   ],
+  rules: { wipLimits: "warn", parentFollowsChildren: false, estimateBeforeStart: false },
   version: 1,
   createdAt: "2026-12-01T10:00:00Z",
   updatedAt: "2026-12-01T10:00:00Z",

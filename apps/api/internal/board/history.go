@@ -70,6 +70,10 @@ type HistoryEntry struct {
 	// Snapshot is the whole document of a create or delete; nil for an
 	// update, and then not stored (the driver cannot encode an empty Raw).
 	Snapshot bson.Raw `bson:"snapshot,omitempty"`
+	// Cause names the workflow rule that made the change, such as
+	// "rule:parentFollowsChildren"; empty for a change the user made
+	// directly (ADR-0005).
+	Cause string `bson:"cause,omitempty"`
 }
 
 // DecodeSnapshot returns the entry's document as a *Project, *WorkItem or
@@ -186,7 +190,7 @@ type recorder struct {
 	entries   []HistoryEntry
 }
 
-func (r *recorder) add(ref EntityRef, verb string, changes []FieldChange, doc any) error {
+func (r *recorder) add(ref EntityRef, verb string, changes []FieldChange, doc any, cause string) error {
 	var snapshot bson.Raw
 	if doc != nil {
 		raw, err := bson.Marshal(doc)
@@ -210,14 +214,23 @@ func (r *recorder) add(ref EntityRef, verb string, changes []FieldChange, doc an
 		Entity:   ref,
 		Changes:  changes,
 		Snapshot: snapshot,
+		Cause:    cause,
 	})
 	return nil
 }
 
-func (r *recorder) created(ref EntityRef, doc any) error { return r.add(ref, verbCreated, nil, doc) }
-func (r *recorder) deleted(ref EntityRef, doc any) error { return r.add(ref, verbDeleted, nil, doc) }
-func (r *recorder) updated(ref EntityRef, changes []FieldChange) {
-	_ = r.add(ref, verbUpdated, changes, nil) // no snapshot, so no error
+func (r *recorder) created(ref EntityRef, doc any) error {
+	return r.add(ref, verbCreated, nil, doc, "")
+}
+func (r *recorder) deleted(ref EntityRef, doc any) error {
+	return r.add(ref, verbDeleted, nil, doc, "")
+}
+func (r *recorder) updated(ref EntityRef, changes []FieldChange) { r.updatedBy(ref, changes, "") }
+
+// updatedBy records an update a workflow rule made, under the same
+// action as the change that caused it.
+func (r *recorder) updatedBy(ref EntityRef, changes []FieldChange, cause string) {
+	_ = r.add(ref, verbUpdated, changes, nil, cause) // no snapshot, so no error
 }
 
 // record runs write and stores the history entries it records, in one
@@ -262,6 +275,7 @@ func projectChanges(a, b *Project) []FieldChange {
 	if !slices.EqualFunc(a.Columns, b.Columns, columnsEqual) {
 		addChange(&c, "columns", a.Columns, b.Columns)
 	}
+	diff(&c, "rules", a.Rules, b.Rules)
 	return c
 }
 

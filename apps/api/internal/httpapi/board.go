@@ -70,6 +70,7 @@ func (h *boardHandlers) createProject(w http.ResponseWriter, r *http.Request) {
 		Name:    req.Name,
 		Levels:  req.Levels,
 		Columns: columns,
+		Rules:   req.Rules.patch(),
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -115,6 +116,7 @@ func (h *boardHandlers) updateProject(w http.ResponseWriter, r *http.Request) {
 		Name:    req.Name,
 		Levels:  req.Levels,
 		Columns: columns,
+		Rules:   req.Rules.patch(),
 	})
 	if err != nil {
 		h.fail(w, r, err)

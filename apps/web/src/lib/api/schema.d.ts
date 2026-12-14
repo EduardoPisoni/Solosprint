@@ -92,6 +92,9 @@ export interface paths {
          *     entries without one create a column, and columns left out are
          *     removed. A removed column, or one whose category changes to or from
          *     `done`, must have no items.
+         *
+         *     `rules` changes only the rules it names. Turning a rule on changes
+         *     no item: it acts on the next write.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -118,7 +121,8 @@ export interface paths {
          * @description A parent must be an item of the same project at a higher level
          *     (lower `level` number); levels may be skipped. Without `columnId`
          *     the item goes to the first `todo` column. A new item is ranked after
-         *     every other item of the project.
+         *     every other item of the project. The project's workflow `rules`
+         *     apply as to an item moving into its column.
          */
         post: operations["createItem"];
         delete?: never;
@@ -165,6 +169,15 @@ export interface paths {
          *     A new `parentId` moves the item with its whole subtree, in one
          *     transaction: the descendants' `ancestors` change and their
          *     `version` goes up by one. `parentId: null` makes the item a root.
+         *
+         *     The project's workflow `rules` apply to a move into another
+         *     column. With `wipLimits: block`, a move into a full column is
+         *     refused with `409`. With `estimateBeforeStart`, an item without an
+         *     estimate cannot move into an `in_progress` or `done` column: `422`
+         *     with an `estimate` error; send `estimate` in the same request.
+         *     With `parentFollowsChildren`, the item's ancestors may move in the
+         *     same transaction, each with a history entry under the same
+         *     `actionId` and a `cause`; the response holds only this item.
          */
         patch: operations["updateItem"];
         trace?: never;
@@ -384,6 +397,39 @@ export interface components {
             category: components["schemas"]["Category"];
             wipLimit?: number;
         };
+        /**
+         * @description Built-in workflow rules (ADR-0005), all off by default. Moves made
+         *     by a rule are never refused by another rule.
+         */
+        Rules: {
+            /**
+             * @description `warn` only shows the limit on the board. `block` refuses a
+             *     move into a column holding as many items as its `wipLimit`,
+             *     counting every item of the project in it, at every level, in a
+             *     sprint or not.
+             * @enum {string}
+             */
+            wipLimits: "warn" | "block";
+            /**
+             * @description When an item enters an `in_progress` column, a parent still in
+             *     `todo` moves to its leftmost `in_progress` column. When every
+             *     child of a parent is done, the parent moves to its leftmost
+             *     `done` column. When a child of a done parent leaves `done`, or
+             *     an open child is added to it, the parent moves back to the
+             *     leftmost `in_progress` column. Each moved parent can move its
+             *     own parent in turn.
+             */
+            parentFollowsChildren: boolean;
+            /** @description An item without an estimate cannot enter an `in_progress` or `done` column. */
+            estimateBeforeStart: boolean;
+        };
+        /** @description Sets the rules it names; the others keep their value. */
+        RulesInput: {
+            /** @enum {string} */
+            wipLimits?: "warn" | "block";
+            parentFollowsChildren?: boolean;
+            estimateBeforeStart?: boolean;
+        };
         Project: {
             id: components["schemas"]["Id"];
             /**
@@ -404,6 +450,7 @@ export interface components {
             levels: string[];
             /** @description Board columns, in board order. */
             columns: components["schemas"]["Column"][];
+            rules: components["schemas"]["Rules"];
             /** Format: int64 */
             version: number;
             /** Format: date-time */
@@ -417,11 +464,13 @@ export interface components {
             name: string;
             levels?: string[];
             columns?: components["schemas"]["ColumnInput"][];
+            rules?: components["schemas"]["RulesInput"];
         };
         UpdateProject: {
             name?: string;
             levels?: string[];
             columns?: components["schemas"]["ColumnInput"][];
+            rules?: components["schemas"]["RulesInput"];
         };
         WorkItem: {
             id: components["schemas"]["Id"];
@@ -553,6 +602,12 @@ export interface components {
              *     matching resource returns it; `null` for an update.
              */
             snapshot: components["schemas"]["Project"] | components["schemas"]["WorkItem"] | components["schemas"]["Sprint"] | null;
+            /**
+             * @description The workflow rule that made the change. Absent for a change the
+             *     user made directly.
+             * @enum {string}
+             */
+            cause?: "rule:parentFollowsChildren";
         };
         EntityRef: {
             /** @enum {string} */
@@ -574,7 +629,7 @@ export interface components {
              * @description A field of the entity, named as in its resource. Items:
              *     `title`, `description`, `parentId`, `columnId`, `sprintId`,
              *     `rank`, `estimate`, `completedAt`. Projects: `name`, `levels`,
-             *     `columns`. Sprints: `name`, `goal`, `startDate`, `endDate`.
+             *     `columns`, `rules`. Sprints: `name`, `goal`, `startDate`, `endDate`.
              * @example columnId
              */
             field: string;
@@ -720,6 +775,18 @@ export interface components {
         };
         /** @description The dates share a day with another sprint of the project, named in `detail`. */
         SprintOverlap: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description The column is at its WIP limit and the project's `wipLimits` rule
+         *     is `block`; `detail` names the column.
+         */
+        WIPLimit: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1026,6 +1093,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["WIPLimit"];
             422: components["responses"]["Invalid"];
         };
     };
@@ -1128,6 +1196,8 @@ export interface operations {
             /**
              * @description The `position` neighbours are out of order: `afterId` no longer
              *     comes before `beforeId`. The list is stale; reload it and retry.
+             *     Or the target column is at its WIP limit and the project's
+             *     `wipLimits` rule is `block`; `detail` names the column.
              */
             409: {
                 headers: {

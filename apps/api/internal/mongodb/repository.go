@@ -182,6 +182,7 @@ func (s *Store) UpdateProject(ctx context.Context, p *board.Project, expectedVer
 			{Key: "name", Value: p.Name},
 			{Key: "levels", Value: p.Levels},
 			{Key: "columns", Value: p.Columns},
+			{Key: "rules", Value: p.Rules},
 			{Key: "version", Value: p.Version},
 			{Key: "updatedAt", Value: p.UpdatedAt},
 		}}},

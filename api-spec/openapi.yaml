@@ -149,6 +149,9 @@ paths:
         entries without one create a column, and columns left out are
         removed. A removed column, or one whose category changes to or from
         `done`, must have no items.
+
+        `rules` changes only the rules it names. Turning a rule on changes
+        no item: it acts on the next write.
       operationId: updateProject
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -240,7 +243,8 @@ paths:
         A parent must be an item of the same project at a higher level
         (lower `level` number); levels may be skipped. Without `columnId`
         the item goes to the first `todo` column. A new item is ranked after
-        every other item of the project.
+        every other item of the project. The project's workflow `rules`
+        apply as to an item moving into its column.
       operationId: createItem
       requestBody:
         required: true
@@ -269,6 +273,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/WIPLimit"
         "422":
           $ref: "#/components/responses/Invalid"
 
@@ -313,6 +319,15 @@ paths:
         A new `parentId` moves the item with its whole subtree, in one
         transaction: the descendants' `ancestors` change and their
         `version` goes up by one. `parentId: null` makes the item a root.
+
+        The project's workflow `rules` apply to a move into another
+        column. With `wipLimits: block`, a move into a full column is
+        refused with `409`. With `estimateBeforeStart`, an item without an
+        estimate cannot move into an `in_progress` or `done` column: `422`
+        with an `estimate` error; send `estimate` in the same request.
+        With `parentFollowsChildren`, the item's ancestors may move in the
+        same transaction, each with a history entry under the same
+        `actionId` and a `cause`; the response holds only this item.
       operationId: updateItem
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -340,6 +355,8 @@ paths:
           description: |
             The `position` neighbours are out of order: `afterId` no longer
             comes before `beforeId`. The list is stale; reload it and retry.
+            Or the target column is at its WIP limit and the project's
+            `wipLimits` rule is `block`; `detail` names the column.
           content:
             application/problem+json:
               schema:
@@ -773,6 +790,14 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    WIPLimit:
+      description: |
+        The column is at its WIP limit and the project's `wipLimits` rule
+        is `block`; `detail` names the column.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     IfMatchRequired:
       description: The `If-Match` header is missing.
       content:
@@ -844,9 +869,50 @@ components:
           minimum: 1
           maximum: 999
 
+    Rules:
+      type: object
+      description: |
+        Built-in workflow rules (ADR-0005), all off by default. Moves made
+        by a rule are never refused by another rule.
+      required: [wipLimits, parentFollowsChildren, estimateBeforeStart]
+      properties:
+        wipLimits:
+          type: string
+          enum: [warn, block]
+          description: |
+            `warn` only shows the limit on the board. `block` refuses a
+            move into a column holding as many items as its `wipLimit`,
+            counting every item of the project in it, at every level, in a
+            sprint or not.
+        parentFollowsChildren:
+          type: boolean
+          description: |
+            When an item enters an `in_progress` column, a parent still in
+            `todo` moves to its leftmost `in_progress` column. When every
+            child of a parent is done, the parent moves to its leftmost
+            `done` column. When a child of a done parent leaves `done`, or
+            an open child is added to it, the parent moves back to the
+            leftmost `in_progress` column. Each moved parent can move its
+            own parent in turn.
+        estimateBeforeStart:
+          type: boolean
+          description: An item without an estimate cannot enter an `in_progress` or `done` column.
+    RulesInput:
+      type: object
+      additionalProperties: false
+      description: Sets the rules it names; the others keep their value.
+      properties:
+        wipLimits:
+          type: string
+          enum: [warn, block]
+        parentFollowsChildren:
+          type: boolean
+        estimateBeforeStart:
+          type: boolean
+
     Project:
       type: object
-      required: [id, key, name, levels, columns, version, createdAt, updatedAt]
+      required: [id, key, name, levels, columns, rules, version, createdAt, updatedAt]
       properties:
         id:
           $ref: "#/components/schemas/Id"
@@ -870,6 +936,8 @@ components:
           description: Board columns, in board order.
           items:
             $ref: "#/components/schemas/Column"
+        rules:
+          $ref: "#/components/schemas/Rules"
         version:
           type: integer
           format: int64
@@ -905,6 +973,8 @@ components:
             $ref: "#/components/schemas/ColumnInput"
           minItems: 1
           maxItems: 20
+        rules:
+          $ref: "#/components/schemas/RulesInput"
     UpdateProject:
       type: object
       additionalProperties: false
@@ -927,6 +997,8 @@ components:
             $ref: "#/components/schemas/ColumnInput"
           minItems: 1
           maxItems: 20
+        rules:
+          $ref: "#/components/schemas/RulesInput"
 
     WorkItem:
       type: object
@@ -1187,6 +1259,12 @@ components:
             - $ref: "#/components/schemas/WorkItem"
             - $ref: "#/components/schemas/Sprint"
             - type: "null"
+        cause:
+          type: string
+          enum: [rule:parentFollowsChildren]
+          description: |
+            The workflow rule that made the change. Absent for a change the
+            user made directly.
     EntityRef:
       type: object
       required: [kind, id, version]
@@ -1214,7 +1292,7 @@ components:
             A field of the entity, named as in its resource. Items:
             `title`, `description`, `parentId`, `columnId`, `sprintId`,
             `rank`, `estimate`, `completedAt`. Projects: `name`, `levels`,
-            `columns`. Sprints: `name`, `goal`, `startDate`, `endDate`.
+            `columns`, `rules`. Sprints: `name`, `goal`, `startDate`, `endDate`.
           example: columnId
         from:
           description: The value before, in the resource's format; `null` when unset.
