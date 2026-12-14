@@ -85,6 +85,7 @@ export function describeGroup(group: EntryGroup, ctx: HistoryContext, entityId?:
 }
 
 function linesOf(entry: Entry, ctx: HistoryContext): string[] {
+  if (entry.cause === "rule:parentFollowsChildren") return [parentRuleLine(entry, ctx)];
   const verb = entry.action.split(".")[1];
   if (verb === "created") return ["Created"];
   if (verb === "deleted") return ["Deleted"];
@@ -103,6 +104,21 @@ function relatedLines(primary: Entry, rest: readonly Entry[], ctx: HistoryContex
     return [`${n === 1 ? "1 item" : `${n} items`} went back to the backlog`];
   }
   return rest.map((e) => `${subjectOf(e, ctx)}: ${linesOf(e, ctx).join("; ")}`);
+}
+
+/**
+ * A parent the parentFollowsChildren rule moved, and why. The reason
+ * follows from where it went: to done, all its children are; out of done,
+ * one is open again; otherwise one started. A removed column still says
+ * whether it was done through completedAt.
+ */
+function parentRuleLine(entry: Entry, ctx: HistoryContext): string {
+  const column = entry.changes.find((c) => c.field === "columnId");
+  const completed = entry.changes.find((c) => c.field === "completedAt");
+  const to = column ? columnName(column.to, ctx) : "another column";
+  if (completed && isSet(completed.to)) return `Moved to ${to}, as all its children are done`;
+  if (completed && isSet(completed.from)) return `Moved back to ${to}, as one of its children is open again`;
+  return `Moved to ${to}, as one of its children started`;
 }
 
 const MAX_LISTED = 3;

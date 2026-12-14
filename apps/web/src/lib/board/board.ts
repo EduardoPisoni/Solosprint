@@ -114,3 +114,40 @@ export function keyboardColumn(lanes: Lanes, columnOrder: readonly string[], car
   const at = from === undefined ? -1 : columnOrder.indexOf(from);
   return at < 0 ? undefined : columnOrder[at + step];
 }
+
+/**
+ * Items per column that the sprint's board does not show: the rest of the
+ * project. A WIP limit counts every item of the project in the column, at
+ * every level, in a sprint or not (ADR-0005), so a lane adds these to its
+ * own cards.
+ */
+export function itemsOutsideSprint(items: readonly WorkItem[], sprintId: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const item of items) {
+    if (item.sprintId !== sprintId) counts[item.columnId] = (counts[item.columnId] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** Why the project's rules refuse a move, before it is sent. */
+export type RuleBlock =
+  | { rule: "wipLimits"; column: Schemas["Column"] }
+  | { rule: "estimateBeforeStart"; column: Schemas["Column"] };
+
+/**
+ * What the rules say of moving `item` into `columnId`, which holds `count`
+ * items of the project without it. The API checks the same, and stays the
+ * authority: this only spares a request bound to fail. Null when the move
+ * can go.
+ */
+export function ruleBlock(project: Project, item: WorkItem, columnId: string, count: number): RuleBlock | null {
+  const column = project.columns.find((c) => c.id === columnId);
+  if (!column || columnId === item.columnId) return null;
+  if (project.rules.wipLimits === "block" && column.wipLimit !== undefined && count >= column.wipLimit) {
+    return { rule: "wipLimits", column };
+  }
+  if (project.rules.estimateBeforeStart && item.estimate === null && column.category !== "todo") {
+    return { rule: "estimateBeforeStart", column };
+  }
+  return null;
+}

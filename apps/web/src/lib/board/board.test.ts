@@ -2,7 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { Schemas } from "@/lib/api";
 import { workItem } from "@/lib/items/test-data";
 import { sprint } from "@/lib/sprints/test-data";
-import { adjacentColumn, defaultSprint, dragOver, dropBody, keyboardColumn, laneOf, lanesOf, moveCard, wip } from "./board";
+import {
+  adjacentColumn,
+  defaultSprint,
+  dragOver,
+  dropBody,
+  itemsOutsideSprint,
+  keyboardColumn,
+  laneOf,
+  lanesOf,
+  moveCard,
+  ruleBlock,
+  wip,
+} from "./board";
 
 const project: Schemas["Project"] = {
   id: "p",
@@ -96,5 +108,39 @@ describe("helpers", () => {
     expect(defaultSprint([old, later, soon], today)?.id).toBe("soon");
     expect(defaultSprint([old, last], today)?.id).toBe("last");
     expect(defaultSprint([], today)).toBeUndefined();
+  });
+});
+
+describe("itemsOutsideSprint", () => {
+  it("counts per column the items the sprint's board does not show", () => {
+    const all = [
+      workItem({ id: "1", columnId: "doing", sprintId: "s1" }),
+      workItem({ id: "2", columnId: "doing", sprintId: "s2" }),
+      workItem({ id: "3", columnId: "doing", sprintId: null }),
+      workItem({ id: "4", columnId: "todo", sprintId: null }),
+    ];
+    expect(itemsOutsideSprint(all, "s1")).toEqual({ doing: 2, todo: 1 });
+  });
+});
+
+describe("ruleBlock", () => {
+  const blocking = { ...project, rules: { wipLimits: "block" as const, parentFollowsChildren: false, estimateBeforeStart: true } };
+  const card = workItem({ id: "a", columnId: "todo", estimate: 1 });
+
+  it("refuses a full column only when the project blocks", () => {
+    expect(ruleBlock(blocking, card, "doing", 2)).toEqual({ rule: "wipLimits", column: project.columns[1] });
+    expect(ruleBlock(blocking, card, "doing", 1)).toBeNull();
+    expect(ruleBlock(project, card, "doing", 5)).toBeNull();
+  });
+
+  it("never refuses a move within the card's own column", () => {
+    expect(ruleBlock(blocking, workItem({ id: "d", columnId: "doing" }), "doing", 2)).toBeNull();
+  });
+
+  it("asks for an estimate before an in-progress or done column", () => {
+    const unestimated = workItem({ id: "b", columnId: "todo" });
+    expect(ruleBlock(blocking, unestimated, "done", 0)).toEqual({ rule: "estimateBeforeStart", column: project.columns[2] });
+    expect(ruleBlock(blocking, workItem({ id: "c", columnId: "done" }), "todo", 0)).toBeNull();
+    expect(ruleBlock(project, unestimated, "done", 0)).toBeNull();
   });
 });

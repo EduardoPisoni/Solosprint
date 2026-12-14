@@ -1,11 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
 import type { Schemas } from "@/lib/api";
 import { useProjectItems } from "@/lib/items";
-import { categoryLabel, percentDone, summarizeProject } from "@/lib/projects";
+import { categoryLabel, describeRules, percentDone, summarizeProject } from "@/lib/projects";
 import { cx } from "@/lib/cx";
 import { useCurrentProject } from "./project-shell";
+import { RulesDialog } from "./rules-dialog";
 
 type Project = Schemas["Project"];
 
@@ -116,6 +118,44 @@ function Overview({ project }: { project: Project }) {
           </ol>
         </section>
       </div>
+
+      <WorkflowRules project={project} />
     </div>
+  );
+}
+
+/** The project's workflow rules, on or off, with a way to change them. */
+function WorkflowRules({ project }: { project: Project }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <section aria-labelledby="rules" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 id="rules" className="font-display text-heading text-ink">
+          Workflow rules
+        </h2>
+        <Button size="sm" onClick={() => setEditing(true)}>
+          Edit rules
+        </Button>
+      </div>
+      <ul className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface-raised">
+        {describeRules(project).map((rule) => (
+          <li key={rule.name} className="flex items-start justify-between gap-4 px-5 py-3">
+            <span className="flex min-w-0 flex-col">
+              <span className="text-body text-ink">{rule.name}</span>
+              <span className="text-small text-ink-muted">{rule.detail}</span>
+            </span>
+            <span
+              className={cx(
+                "shrink-0 rounded-pill border px-2 text-small",
+                rule.on ? "border-brand bg-brand-soft text-ink" : "border-line text-ink-muted",
+              )}
+            >
+              {rule.on ? "On" : "Off"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <RulesDialog open={editing} onClose={() => setEditing(false)} project={project} />
+    </section>
   );
 }
