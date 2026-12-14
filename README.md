@@ -9,8 +9,8 @@ backlog, boards with custom columns) and applies it to personal
 organization. Plan goals, break them into projects and tasks, run weekly
 sprints and watch your own burndown.
 
-> Status: in development. The board, sprints, real time, history and
-> reports work; workflow rules and custom fields come next. See the
+> Status: in development. The board, sprints, real time, history,
+> reports and workflow rules work; custom fields come next. See the
 > roadmap below.
 
 ## Features
@@ -24,8 +24,10 @@ sprints and watch your own burndown.
 - Real-time updates across tabs and devices
 - Full history of every change, as a project activity feed and per item
 - Burndown per sprint and velocity across sprints, rebuilt from that history
+- Workflow rules: WIP limits that warn or block, parents that follow their
+  children across the board, and an estimate required before starting
 
-Planned: workflow rules, custom fields (see the roadmap).
+Planned: custom fields (see the roadmap).
 
 ## Tech stack
 

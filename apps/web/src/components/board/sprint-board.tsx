@@ -21,6 +21,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ItemFormDialog, type ItemDialogTarget } from "@/components/backlog/item-form-dialog";
+import { EstimateDialog, type HeldMove } from "@/components/board/estimate-dialog";
 import { useCurrentProject } from "@/components/projects/project-shell";
 import { SprintPicker } from "@/components/sprints/sprint-picker";
 import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
@@ -30,9 +31,11 @@ import {
   defaultSprint,
   dragOver,
   dropBody,
+  itemsOutsideSprint,
   keyboardColumn,
   laneOf,
   lanesOf,
+  ruleBlock,
   wip,
   type Lanes,
 } from "@/lib/board";
@@ -201,10 +204,15 @@ function Board({
   const items = useMemo(() => itemsInSprint(allItems, sprint.id), [allItems, sprint.id]);
   const byId = useMemo(() => new Map(allItems.map((i) => [i.id, i])), [allItems]);
   const base = useMemo(() => lanesOf(project, items), [project, items]);
+  // WIP limits count the whole project, so each lane adds what the sprint does not show.
+  const outside = useMemo(() => itemsOutsideSprint(allItems, sprint.id), [allItems, sprint.id]);
 
   const move = useMoveItem(project.id);
   const reload = useReloadItems(project.id);
   const [moveError, setMoveError] = useState<unknown>(null);
+  // A move the WIP rule refused before it was sent, and one waiting for an estimate.
+  const [full, setFull] = useState<Column | null>(null);
+  const [held, setHeld] = useState<HeldMove | null>(null);
 
   // While a card is dragged, the lanes as they would be if dropped now.
   const [dragging, setDragging] = useState<{ id: string; lanes: Lanes } | null>(null);
@@ -249,17 +257,41 @@ function Board({
     document.querySelector<HTMLElement>(`[data-card="${target.id}"]`)?.focus();
   }, [base]);
 
+  /** Items of the project in a column, the card being moved left out. */
+  const loadOf = (columnId: string, itemId: string) =>
+    (outside[columnId] ?? 0) + base[columnId].filter((id) => id !== itemId).length;
+
   function send(item: WorkItem, body: Schemas["UpdateItem"]) {
     setMoveError(null);
+    setFull(null);
+    const block = body.columnId ? ruleBlock(project, item, body.columnId, loadOf(body.columnId, item.id)) : null;
+    if (block) {
+      refocus.current = null;
+      if (block.rule === "wipLimits") setFull(block.column);
+      else setHeld({ item, body, column: block.column });
+      return;
+    }
     move.mutate(
       { item, body },
       {
         onError: (error) => {
           refocus.current = null;
-          setMoveError(error);
+          // The rule was turned on in another tab: ask for the estimate as if it had been known.
+          const column = project.columns.find((c) => c.id === body.columnId);
+          if (error instanceof ApiError && error.status === 422 && error.fieldErrors.estimate && column) {
+            setHeld({ item, body, column });
+          } else {
+            setMoveError(error);
+          }
         },
       },
     );
+  }
+
+  function moveWithEstimate({ item, body }: HeldMove, estimate: number) {
+    setHeld(null);
+    // The card may have changed while the dialog was open: send its latest version.
+    send({ ...(byId.get(item.id) ?? item), estimate }, { ...body, estimate });
   }
 
   function onDragStart({ active }: DragStartEvent) {
@@ -313,6 +345,21 @@ function Board({
 
   return (
     <div className="flex flex-col gap-3">
+      {full && (
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-md border border-danger px-4 py-3">
+          <p className="text-body text-ink">
+            <span className="font-medium text-danger">Column full: </span>
+            {full.name} is at its WIP limit of {full.wipLimit}. Finish something there first, or raise the limit in the{" "}
+            <Link href={`/projects/${project.id}`} className="underline">
+              workflow rules
+            </Link>
+            .
+          </p>
+          <Button size="sm" variant="ghost" onClick={() => setFull(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {moveError !== null && (
         <ErrorNotice
           error={moveError}
@@ -353,6 +400,7 @@ function Board({
                 key={column.id}
                 column={column}
                 cards={lanes[column.id].map((id) => byId.get(id)!).filter(Boolean)}
+                elsewhere={outside[column.id] ?? 0}
                 project={project}
                 byId={byId}
                 done={done.has(column.id)}
@@ -379,6 +427,8 @@ function Board({
           )}
         </DragOverlay>
       </DndContext>
+
+      <EstimateDialog held={held} onClose={() => setHeld(null)} onMove={moveWithEstimate} />
     </div>
   );
 }
@@ -386,6 +436,7 @@ function Board({
 function Lane({
   column,
   cards,
+  elsewhere,
   project,
   byId,
   done,
@@ -398,6 +449,8 @@ function Lane({
 }: {
   column: Column;
   cards: WorkItem[];
+  /** Items of the project in this column that the sprint's board does not show. */
+  elsewhere: number;
   project: Project;
   byId: Map<string, WorkItem>;
   done: boolean;
@@ -410,7 +463,8 @@ function Lane({
 }) {
   // The column itself is a drop target, so an empty one can take a card.
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
-  const limit = wip(cards.length, column.wipLimit);
+  const count = cards.length + elsewhere;
+  const limit = wip(count, column.wipLimit);
   const points = cards.reduce((sum, i) => sum + (i.estimate ?? 0), 0);
   const headingId = `lane-${column.id}`;
 
@@ -433,7 +487,10 @@ function Lane({
               "rounded-pill border bg-surface-raised px-2",
               limit.over ? "border-danger text-danger" : "border-line text-ink-muted",
             )}
-            title={column.wipLimit ? `${cards.length} items, WIP limit ${column.wipLimit}` : `${cards.length} items`}
+            title={
+              (column.wipLimit ? `${count} items, WIP limit ${column.wipLimit}` : `${count} items`) +
+              (elsewhere > 0 ? `, ${elsewhere} of them outside this sprint` : "")
+            }
           >
             {limit.label}
           </span>

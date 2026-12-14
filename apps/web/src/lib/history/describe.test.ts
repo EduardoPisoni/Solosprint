@@ -156,6 +156,32 @@ describe("describeGroup", () => {
     const [group] = groupEntries([...moved, gone]);
     expect(describeGroup(group, ctx)).toEqual({ subject: "Sprint 0", lines: ["Deleted", "2 items went back to the backlog"] });
   });
+
+  it("says why the parentFollowsChildren rule moved a parent", () => {
+    const shared = { actionId: "rule" };
+    const done = "2026-12-10T12:00:00Z";
+    const child = entry({ ...shared, action: "item.updated", changes: [
+      { field: "columnId", from: "doing", to: "done" },
+      { field: "completedAt", from: null, to: done },
+    ] });
+    const parent = (changes: Schemas["FieldChange"][]) =>
+      entry({ ...shared, action: "item.updated", cause: "rule:parentFollowsChildren", entity: { kind: "item", id: "g", key: "LIFE-2", version: 4 }, changes });
+
+    const finished = parent([{ field: "columnId", from: "doing", to: "done" }, { field: "completedAt", from: null, to: done }]);
+    // Newest first: the rule's move was written after the user's.
+    const [group] = groupEntries([finished, child]);
+    expect(describeGroup(group, ctx)).toEqual({
+      subject: "LIFE-1 · Book the dentist",
+      lines: ["Moved from Doing to Done", "LIFE-2 · Health: Moved to Done, as all its children are done"],
+    });
+
+    // In the parent's own history the rule's entry stands alone.
+    const reopened = parent([{ field: "columnId", from: "done", to: "doing" }, { field: "completedAt", from: done, to: null }]);
+    expect(linesOf(reopened, "g")).toEqual(["Moved back to Doing, as one of its children is open again"]);
+    expect(linesOf(parent([{ field: "columnId", from: "todo", to: "doing" }]), "g")).toEqual([
+      "Moved to Doing, as one of its children started",
+    ]);
+  });
 });
 
 describe("knownNames", () => {
