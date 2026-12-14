@@ -97,12 +97,13 @@ func (m *memRepo) GetItem(_ context.Context, projectID, id bson.ObjectID) (*Work
 	return &c, nil
 }
 
-// ListItems applies the filters the service itself uses: ancestor and
-// sprint.
+// ListItems applies the filters the service itself uses: parent,
+// ancestor and sprint.
 func (m *memRepo) ListItems(_ context.Context, projectID bson.ObjectID, f ItemFilter) ([]WorkItem, error) {
 	out := []WorkItem{}
 	for _, it := range m.items {
 		if it.ProjectID != projectID ||
+			f.ParentID != nil && !sameID(it.ParentID, f.ParentID) ||
 			f.AncestorID != nil && !slices.Contains(it.Ancestors, *f.AncestorID) ||
 			f.SprintID != nil && !sameID(it.SprintID, f.SprintID) {
 			continue
@@ -167,8 +168,14 @@ func (m *memRepo) DeleteItem(_ context.Context, projectID, id bson.ObjectID, exp
 	return nil
 }
 
-func (m *memRepo) CountItemsInColumns(context.Context, bson.ObjectID, []bson.ObjectID) (int64, error) {
-	return 0, errors.New("not used")
+func (m *memRepo) CountItemsInColumns(_ context.Context, projectID bson.ObjectID, columnIDs []bson.ObjectID) (int64, error) {
+	var n int64
+	for _, it := range m.items {
+		if it.ProjectID == projectID && slices.Contains(columnIDs, it.ColumnID) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // ranks returns the project's ranks other than exclude, sorted.

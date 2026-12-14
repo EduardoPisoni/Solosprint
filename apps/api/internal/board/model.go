@@ -54,16 +54,20 @@ type Column struct {
 
 // Project is a board: its level names, its columns and its items.
 type Project struct {
-	ID          bson.ObjectID `bson:"_id"`
-	OwnerID     bson.ObjectID `bson:"ownerId"`
-	Key         string        `bson:"key"`
-	Name        string        `bson:"name"`
-	Levels      []string      `bson:"levels"`
-	Columns     []Column      `bson:"columns"`
-	ItemCounter int64         `bson:"itemCounter"`
-	Version     int64         `bson:"version"`
-	CreatedAt   time.Time     `bson:"createdAt"`
-	UpdatedAt   time.Time     `bson:"updatedAt"`
+	ID      bson.ObjectID `bson:"_id"`
+	OwnerID bson.ObjectID `bson:"ownerId"`
+	Key     string        `bson:"key"`
+	Name    string        `bson:"name"`
+	Levels  []string      `bson:"levels"`
+	Columns []Column      `bson:"columns"`
+	// Rules are the project's workflow rules (ADR-0005). Projects stored
+	// before rules existed decode with zero values; WithDefaults fills
+	// them in.
+	Rules       Rules     `bson:"rules"`
+	ItemCounter int64     `bson:"itemCounter"`
+	Version     int64     `bson:"version"`
+	CreatedAt   time.Time `bson:"createdAt"`
+	UpdatedAt   time.Time `bson:"updatedAt"`
 }
 
 // Column returns the project's column with the given id.
@@ -74,6 +78,13 @@ func (p *Project) Column(id bson.ObjectID) (Column, bool) {
 		}
 	}
 	return Column{}, false
+}
+
+// category returns the category of the column with the given id, or ""
+// when the project has no such column.
+func (p *Project) category(columnID bson.ObjectID) Category {
+	c, _ := p.Column(columnID)
+	return c.Category
 }
 
 // firstColumn returns the leftmost column of a category. Validation

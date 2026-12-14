@@ -38,6 +38,7 @@ type historyEntryJSON struct {
 	Entity    entityRefJSON     `json:"entity"`
 	Changes   []fieldChangeJSON `json:"changes"`
 	Snapshot  any               `json:"snapshot"`
+	Cause     string            `json:"cause,omitempty"`
 }
 
 func (h *boardHandlers) listHistory(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +129,7 @@ func toHistoryEntryJSON(e *board.HistoryEntry) (historyEntryJSON, error) {
 		},
 		Changes:  changes,
 		Snapshot: snapshot,
+		Cause:    e.Cause,
 	}, nil
 }
 
@@ -145,6 +147,8 @@ func jsonValue(v any) any {
 		return v.Time().UTC()
 	case []board.Column:
 		return toProjectJSON(&board.Project{Columns: v}).Columns
+	case board.Rules:
+		return toRulesJSON(v)
 	case bson.D:
 		m := make(map[string]any, len(v))
 		for _, e := range v {

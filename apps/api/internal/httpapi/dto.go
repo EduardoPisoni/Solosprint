@@ -20,12 +20,47 @@ type columnJSON struct {
 	WIPLimit *int           `json:"wipLimit,omitempty"`
 }
 
+type rulesJSON struct {
+	WIPLimits             board.WIPMode `json:"wipLimits"`
+	ParentFollowsChildren bool          `json:"parentFollowsChildren"`
+	EstimateBeforeStart   bool          `json:"estimateBeforeStart"`
+}
+
+func toRulesJSON(r board.Rules) rulesJSON {
+	r = r.WithDefaults()
+	return rulesJSON{
+		WIPLimits:             r.WIPLimits,
+		ParentFollowsChildren: r.ParentFollowsChildren,
+		EstimateBeforeStart:   r.EstimateBeforeStart,
+	}
+}
+
+// rulesInputJSON sets the rules it names and leaves the others as they
+// are.
+type rulesInputJSON struct {
+	WIPLimits             *board.WIPMode `json:"wipLimits"`
+	ParentFollowsChildren *bool          `json:"parentFollowsChildren"`
+	EstimateBeforeStart   *bool          `json:"estimateBeforeStart"`
+}
+
+func (r *rulesInputJSON) patch() board.RulesPatch {
+	if r == nil {
+		return board.RulesPatch{}
+	}
+	return board.RulesPatch{
+		WIPLimits:             r.WIPLimits,
+		ParentFollowsChildren: r.ParentFollowsChildren,
+		EstimateBeforeStart:   r.EstimateBeforeStart,
+	}
+}
+
 type projectJSON struct {
 	ID        string       `json:"id"`
 	Key       string       `json:"key"`
 	Name      string       `json:"name"`
 	Levels    []string     `json:"levels"`
 	Columns   []columnJSON `json:"columns"`
+	Rules     rulesJSON    `json:"rules"`
 	Version   int64        `json:"version"`
 	CreatedAt time.Time    `json:"createdAt"`
 	UpdatedAt time.Time    `json:"updatedAt"`
@@ -42,6 +77,7 @@ func toProjectJSON(p *board.Project) projectJSON {
 		Name:      p.Name,
 		Levels:    p.Levels,
 		Columns:   cols,
+		Rules:     toRulesJSON(p.Rules),
 		Version:   p.Version,
 		CreatedAt: p.CreatedAt,
 		UpdatedAt: p.UpdatedAt,
@@ -137,12 +173,14 @@ type createProjectRequest struct {
 	Name    string            `json:"name"`
 	Levels  []string          `json:"levels"`
 	Columns []columnInputJSON `json:"columns"`
+	Rules   *rulesInputJSON   `json:"rules"`
 }
 
 type updateProjectRequest struct {
 	Name    *string           `json:"name"`
 	Levels  []string          `json:"levels"`
 	Columns []columnInputJSON `json:"columns"`
+	Rules   *rulesInputJSON   `json:"rules"`
 }
 
 type createItemRequest struct {

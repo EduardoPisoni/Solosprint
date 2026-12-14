@@ -21,8 +21,8 @@ type Repository interface {
 	InsertProject(ctx context.Context, p *Project) error
 	GetProject(ctx context.Context, ownerID, id bson.ObjectID) (*Project, error)
 	ListProjects(ctx context.Context, ownerID bson.ObjectID) ([]Project, error)
-	// UpdateProject writes name, levels, columns, version and updatedAt of
-	// p, if the stored version is still expectedVersion. It never touches
+	// UpdateProject writes name, levels, columns, rules, version and
+	// updatedAt of p, if the stored version is still expectedVersion. It never touches
 	// itemCounter.
 	UpdateProject(ctx context.Context, p *Project, expectedVersion int64) error
 	// NextItemNumber atomically takes the next item number of a project.
@@ -106,12 +106,13 @@ func (s *Service) timestamp() time.Time {
 }
 
 // NewProject is the input for CreateProject. Nil Levels or Columns take the
-// defaults.
+// defaults; rules left out of Rules are off.
 type NewProject struct {
 	Key     string
 	Name    string
 	Levels  []string
 	Columns []ColumnInput
+	Rules   RulesPatch
 }
 
 // CreateProject creates a project owned by ownerID.
@@ -128,6 +129,7 @@ func (s *Service) CreateProject(ctx context.Context, ownerID bson.ObjectID, in N
 	if in.Columns != nil {
 		columns = buildColumns(fe, in.Columns, nil)
 	}
+	rules := applyRules(fe, DefaultRules, in.Rules)
 	if err := fe.err(); err != nil {
 		return nil, err
 	}
@@ -140,6 +142,7 @@ func (s *Service) CreateProject(ctx context.Context, ownerID bson.ObjectID, in N
 		Name:      name,
 		Levels:    levels,
 		Columns:   columns,
+		Rules:     rules,
 		Version:   1,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -167,11 +170,13 @@ func (s *Service) GetProject(ctx context.Context, ownerID, id bson.ObjectID) (*P
 }
 
 // ProjectPatch lists the fields to change; nil leaves a field as is.
-// Columns, when set, is the full new list in board order.
+// Columns, when set, is the full new list in board order. Rules changes
+// only the rules it sets.
 type ProjectPatch struct {
 	Name    *string
 	Levels  []string
 	Columns []ColumnInput
+	Rules   RulesPatch
 }
 
 // UpdateProject applies patch if the project is still at version.
@@ -183,6 +188,9 @@ func (s *Service) UpdateProject(ctx context.Context, ownerID, id bson.ObjectID, 
 	if p.Version != version {
 		return nil, ErrVersionConflict
 	}
+	// A project stored before rules existed gets its defaults here, so
+	// the history entry records only the rules the patch changes.
+	p.Rules = p.Rules.WithDefaults()
 
 	fe := fieldErrors{}
 	updated := *p
@@ -195,6 +203,7 @@ func (s *Service) UpdateProject(ctx context.Context, ownerID, id bson.ObjectID, 
 	if patch.Columns != nil {
 		updated.Columns = buildColumns(fe, patch.Columns, p.Columns)
 	}
+	updated.Rules = applyRules(fe, p.Rules, patch.Rules)
 	if err := fe.err(); err != nil {
 		return nil, err
 	}
@@ -238,7 +247,8 @@ type NewItem struct {
 	Estimate    *float64
 }
 
-// CreateItem adds a work item to one of the owner's projects.
+// CreateItem adds a work item to one of the owner's projects. The
+// project's workflow rules apply as to an item entering its column.
 func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.ObjectID, in NewItem) (*WorkItem, error) {
 	p, err := s.repo.GetProject(ctx, ownerID, projectID)
 	if err != nil {
@@ -261,6 +271,7 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 		}
 		column = c
 	}
+	checkEstimate(fe, p.Rules, column.Category, in.Estimate)
 
 	if in.SprintID != nil {
 		if err := s.sprintOfProject(ctx, fe, p.ID, *in.SprintID); err != nil {
@@ -312,10 +323,16 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 	err = withRank(lastRank, "", func(r string) error {
 		item.Rank = r
 		return s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+			if err := s.checkWIPLimit(ctx, p, column); err != nil {
+				return err
+			}
 			if err := s.repo.InsertItem(ctx, item); err != nil {
 				return err
 			}
-			return rec.created(itemRef(item), item)
+			if err := rec.created(itemRef(item), item); err != nil {
+				return err
+			}
+			return s.followChildren(ctx, rec, p, item.ParentID, "", column.Category, now)
 		})
 	})
 	if err != nil {
@@ -400,7 +417,8 @@ type ItemPatch struct {
 // done column sets completedAt; moving out of one clears it. A position
 // gives the item a new rank and can come with a column change, so a card
 // dropped on another column is one write. A new parent moves the item
-// with its whole subtree.
+// with its whole subtree. The project's workflow rules can refuse the
+// change or move the item's ancestors in the same transaction (rules.go).
 func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.ObjectID, version int64, patch ItemPatch) (*WorkItem, error) {
 	p, err := s.repo.GetProject(ctx, ownerID, projectID)
 	if err != nil {
@@ -445,10 +463,17 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	}
 
 	now := s.timestamp()
+	// newColumn is set when the item enters another column, which the
+	// workflow rules check.
+	var newColumn *Column
 	if patch.ColumnID != nil {
 		column, ok := p.Column(*patch.ColumnID)
 		if !ok {
 			fe.add("columnId", "is not a column of this project")
+		}
+		if ok && column.ID != item.ColumnID {
+			newColumn = &column
+			checkEstimate(fe, p.Rules, column.Category, updated.Estimate)
 		}
 		updated.ColumnID = column.ID
 		switch {
@@ -479,6 +504,11 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	write := func(r string) error {
 		updated.Rank = r
 		return s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
+			if newColumn != nil {
+				if err := s.checkWIPLimit(ctx, p, *newColumn); err != nil {
+					return err
+				}
+			}
 			var err error
 			if reparent {
 				err = s.repo.MoveItem(ctx, &updated, version)
@@ -491,7 +521,15 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 			// Descendants of a moved item only get a new ancestors path,
 			// which follows from parentId, so they get no entry.
 			rec.updated(itemRef(&updated), itemChanges(item, &updated))
-			return nil
+
+			from, to := p.category(item.ColumnID), p.category(updated.ColumnID)
+			if !reparent {
+				return s.followChildren(ctx, rec, p, item.ParentID, from, to, now)
+			}
+			if err := s.followChildren(ctx, rec, p, item.ParentID, from, "", now); err != nil {
+				return err
+			}
+			return s.followChildren(ctx, rec, p, updated.ParentID, "", to, now)
 		})
 	}
 	if patch.Position != nil {
@@ -530,7 +568,8 @@ func (s *Service) DeleteItem(ctx context.Context, ownerID, projectID, id bson.Ob
 			return ErrHasChildren
 		}
 	}
-	return s.record(ctx, ownerID, p.ID, s.timestamp(), func(ctx context.Context, rec *recorder) error {
+	now := s.timestamp()
+	return s.record(ctx, ownerID, p.ID, now, func(ctx context.Context, rec *recorder) error {
 		// Read in the transaction, so the entries match what is deleted.
 		var descendants []WorkItem
 		if withSubtree {
@@ -550,7 +589,7 @@ func (s *Service) DeleteItem(ctx context.Context, ownerID, projectID, id bson.Ob
 				return err
 			}
 		}
-		return nil
+		return s.followChildren(ctx, rec, p, item.ParentID, p.category(item.ColumnID), "", now)
 	})
 }
 

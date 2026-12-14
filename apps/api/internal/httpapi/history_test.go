@@ -162,6 +162,7 @@ func TestJSONValue(t *testing.T) {
 		{bson.A{"a", id}, []any{"a", id.Hex()}},
 		{bson.D{{Key: "id", Value: id}}, map[string]any{"id": id.Hex()}},
 		{[]board.Column{{ID: id, Name: "Doing", Category: board.CategoryInProgress}}, []columnJSON{{ID: id.Hex(), Name: "Doing", Category: board.CategoryInProgress}}},
+		{board.Rules{ParentFollowsChildren: true}, rulesJSON{WIPLimits: board.WIPWarn, ParentFollowsChildren: true}},
 	}
 	for _, tt := range tests {
 		if got := jsonValue(tt.in); !reflect.DeepEqual(got, tt.want) {
