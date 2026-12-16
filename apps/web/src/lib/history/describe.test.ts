@@ -5,6 +5,7 @@ import { sprint } from "@/lib/sprints/test-data";
 import {
   columnChanges,
   describeGroup,
+  fieldChanges,
   groupEntries,
   knownNames,
   listOf,
@@ -232,6 +233,68 @@ describe("columnChanges", () => {
       "Added the column “Review”",
       "Removed the column “Done”",
       "Reordered the columns",
+    ]);
+  });
+});
+
+describe("custom fields", () => {
+  const fields: Schemas["Field"][] = [
+    { id: "due", name: "Due", type: "date" },
+    { id: "ctx", name: "Context", type: "select", options: [{ id: "home", name: "Home" }, { id: "work", name: "Work" }] },
+    { id: "urgent", name: "Urgent", type: "checkbox" },
+    { id: "note", name: "Note", type: "text" },
+    { id: "cost", name: "Cost", type: "number" },
+  ];
+  const lines = (changes: Schemas["FieldChange"][]) => {
+    const e = update(changes);
+    return describeGroup({ actionId: e.actionId, entries: [e] }, { ...ctx, project: { ...project, fields } }).lines;
+  };
+
+  it("describes values by field type", () => {
+    expect(
+      lines([
+        { field: "fields.due", from: null, to: "2028-01-15" },
+        { field: "fields.ctx", from: "home", to: "work" },
+        { field: "fields.urgent", from: null, to: true },
+        { field: "fields.note", from: "call", to: null },
+        { field: "fields.cost", from: 2, to: 0 },
+      ]),
+    ).toEqual([
+      "Set “Due” to Jan 15, 2028",
+      "Changed “Context” from Home to Work",
+      "Checked “Urgent”",
+      "Cleared “Note”",
+      "Changed “Cost” from 2 to 0",
+    ]);
+    expect(lines([{ field: "fields.urgent", from: true, to: false }])).toEqual(["Unchecked “Urgent”"]);
+    expect(lines([{ field: "fields.note", from: null, to: "x".repeat(61) }])).toEqual([`Set “Note” to “${"x".repeat(60)}…”`]);
+  });
+
+  it("has words for deleted fields and options", () => {
+    expect(
+      lines([
+        { field: "fields.gone", from: null, to: "6650f0c2a1b2c3d4e5f60718" },
+        { field: "fields.gone", from: "x", to: "y" },
+        { field: "fields.gone", from: "y", to: null },
+        { field: "fields.ctx", from: "gone", to: "home" },
+      ]),
+    ).toEqual(["Set a deleted field", "Changed a deleted field", "Cleared a deleted field", "Changed “Context” from a deleted option to Home"]);
+  });
+
+  it("describes changes to the field list", () => {
+    const [due, context, urgent] = fields;
+    expect(
+      fieldChanges(
+        [due, context, urgent],
+        [{ ...context, options: [{ id: "home", name: "Home" }] }, { ...due, name: "Deadline", levels: [3] }, fields[3]],
+      ),
+    ).toEqual([
+      "Changed the options of “Context”",
+      "Renamed the field “Due” to “Deadline”",
+      "Changed the levels of “Deadline”",
+      "Added the field “Note”",
+      "Removed the field “Urgent”",
+      "Reordered the fields",
     ]);
   });
 });

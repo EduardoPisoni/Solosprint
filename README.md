@@ -10,8 +10,8 @@ organization. Plan goals, break them into projects and tasks, run weekly
 sprints and watch your own burndown.
 
 > Status: in development. The board, sprints, real time, history,
-> reports and workflow rules work; custom fields come next. See the
-> roadmap below.
+> reports, workflow rules and custom fields work; quality,
+> observability and security come next. See the roadmap below.
 
 ## Features
 
@@ -26,8 +26,8 @@ sprints and watch your own burndown.
 - Burndown per sprint and velocity across sprints, rebuilt from that history
 - Workflow rules: WIP limits that warn or block, parents that follow their
   children across the board, and an estimate required before starting
-
-Planned: custom fields (see the roadmap).
+- Custom fields per project: text, number, date, select or checkbox, on
+  every level or only some
 
 ## Tech stack
 
@@ -92,7 +92,7 @@ infra         Terraform (planned)
 - [x] Phase 0: foundation (repo, Docker, CI)
 - [x] Phase 1: MVP board (hierarchy, sprints, custom columns, configurable labels)
 - [x] Phase 2: real time and history
-- [ ] Phase 3: reports, workflow rules, custom fields
+- [x] Phase 3: reports, workflow rules, custom fields
 - [ ] Phase 4: quality, observability, security
 - [ ] Phase 5: deploy and v1.0
 

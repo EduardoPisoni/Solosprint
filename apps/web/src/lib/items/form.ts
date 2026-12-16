@@ -1,8 +1,16 @@
 // The work item form, without React: values as the inputs hold them
 // (strings), the checks the API also makes, and the request bodies.
 import type { Schemas } from "@/lib/api";
+import {
+  changedFieldValues,
+  fieldInputsFrom,
+  newFieldValues,
+  validateFieldInputs,
+  type FieldInputs,
+} from "./field-values";
 
 type WorkItem = Schemas["WorkItem"];
+type Field = Schemas["Field"];
 
 export const MAX_TITLE = 200;
 export const MAX_DESCRIPTION = 10_000;
@@ -19,12 +27,14 @@ export type ItemFormValues = {
   columnId: string;
   /** Empty for the backlog. */
   sprintId: string;
+  /** Custom field inputs, by field id. */
+  fields: FieldInputs;
 };
 
 export type ItemFormErrors = Record<string, string>;
 
 export function newItemForm(level: number, parentId = "", sprintId = ""): ItemFormValues {
-  return { level, title: "", description: "", estimate: "", parentId, columnId: "", sprintId };
+  return { level, title: "", description: "", estimate: "", parentId, columnId: "", sprintId, fields: {} };
 }
 
 export function itemFormFrom(item: WorkItem): ItemFormValues {
@@ -36,6 +46,7 @@ export function itemFormFrom(item: WorkItem): ItemFormValues {
     parentId: item.parentId ?? "",
     columnId: item.columnId,
     sprintId: item.sprintId ?? "",
+    fields: fieldInputsFrom(item.fields),
   };
 }
 
@@ -47,7 +58,10 @@ export function parseEstimate(raw: string): number | null | undefined {
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-export function validateItemForm(values: ItemFormValues): ItemFormErrors {
+// The functions below take the custom fields the form shows, those of the
+// item's level; inputs of other fields are left alone.
+
+export function validateItemForm(values: ItemFormValues, fields: readonly Field[] = []): ItemFormErrors {
   const errors: ItemFormErrors = {};
   const title = values.title.trim();
   if (!title) errors.title = "is required";
@@ -56,10 +70,10 @@ export function validateItemForm(values: ItemFormValues): ItemFormErrors {
     errors.description = `must be at most ${MAX_DESCRIPTION} characters`;
   }
   if (parseEstimate(values.estimate) === undefined) errors.estimate = "must be a number of 0 or more";
-  return errors;
+  return { ...errors, ...validateFieldInputs(fields, values.fields) };
 }
 
-export function createItemBody(values: ItemFormValues): Schemas["CreateItem"] {
+export function createItemBody(values: ItemFormValues, fields: readonly Field[] = []): Schemas["CreateItem"] {
   const body: Schemas["CreateItem"] = { level: values.level, title: values.title.trim() };
   if (values.description.trim()) body.description = values.description;
   const estimate = parseEstimate(values.estimate);
@@ -67,11 +81,17 @@ export function createItemBody(values: ItemFormValues): Schemas["CreateItem"] {
   if (values.parentId) body.parentId = values.parentId;
   if (values.columnId) body.columnId = values.columnId;
   if (values.sprintId) body.sprintId = values.sprintId;
+  const custom = newFieldValues(fields, values.fields);
+  if (custom) body.fields = custom;
   return body;
 }
 
 /** Only the fields that changed, or null when nothing did. */
-export function updateItemBody(item: WorkItem, values: ItemFormValues): Schemas["UpdateItem"] | null {
+export function updateItemBody(
+  item: WorkItem,
+  values: ItemFormValues,
+  fields: readonly Field[] = [],
+): Schemas["UpdateItem"] | null {
   const body: Schemas["UpdateItem"] = {};
   const title = values.title.trim();
   if (title !== item.title) body.title = title;
@@ -83,5 +103,7 @@ export function updateItemBody(item: WorkItem, values: ItemFormValues): Schemas[
   if (values.columnId && values.columnId !== item.columnId) body.columnId = values.columnId;
   const sprintId = values.sprintId || null;
   if (sprintId !== item.sprintId) body.sprintId = sprintId;
+  const custom = changedFieldValues(fields, item.fields, values.fields);
+  if (custom) body.fields = custom;
   return Object.keys(body).length > 0 ? body : null;
 }

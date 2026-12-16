@@ -10,6 +10,7 @@ import {
   MAX_TITLE,
   createItemBody,
   eligibleParents,
+  fieldErrorKey,
   itemFormFrom,
   newItemForm,
   updateItemBody,
@@ -20,8 +21,9 @@ import {
   type ItemFormErrors,
   type ItemFormValues,
 } from "@/lib/items";
-import { categoryLabel } from "@/lib/projects";
+import { categoryLabel, fieldsOnLevel } from "@/lib/projects";
 import { formatRange, sprintStatus, statusLabel } from "@/lib/sprints";
+import { CustomFieldInput } from "./custom-field-input";
 
 type Project = Schemas["Project"];
 type WorkItem = Schemas["WorkItem"];
@@ -188,6 +190,10 @@ function ItemForm({
   // A level above the parent's is the only rule for a new item's level.
   const parentLevel = items.find((i) => i.id === values.parentId)?.level ?? -1;
 
+  // The custom fields of the chosen level. Inputs of other levels keep what
+  // was typed, in case the level changes back, but are not sent.
+  const customFields = fieldsOnLevel(project, values.level);
+
   function set<K extends keyof ItemFormValues>(field: K, value: ItemFormValues[K]) {
     setValues((v) => ({ ...v, [field]: value }));
   }
@@ -205,20 +211,24 @@ function ItemForm({
     }
   }
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setFailure(null);
-    const found = validateItemForm(values);
+    const found = validateItemForm(values, customFields);
+    // A half-typed date reads as empty; saving it would clear the field.
+    for (const input of e.currentTarget.querySelectorAll<HTMLInputElement>("input[type=date]")) {
+      if (input.validity.badInput) found[input.name] = "must be a complete date";
+    }
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
     onPendingChange(true);
     try {
       if (item) {
-        const body = updateItemBody(item, values);
+        const body = updateItemBody(item, values, customFields);
         if (body) await update.mutateAsync({ item, body });
       } else {
-        await create.mutateAsync(createItemBody(values));
+        await create.mutateAsync(createItemBody(values, customFields));
       }
       onDone();
     } catch (error) {
@@ -231,6 +241,7 @@ function ItemForm({
   const stale = failure instanceof ApiError && (failure.isStale || failure.status === 404);
   // Errors on fields the form does not show (none expected) still need a place.
   const shown = new Set(["title", "description", "estimate", "parentId", "columnId", "sprintId", "level"]);
+  for (const f of customFields) shown.add(fieldErrorKey(f.id));
   const other = Object.entries(errors).filter(([field]) => !shown.has(field));
 
   return (
@@ -251,7 +262,7 @@ function ItemForm({
       {other.length > 0 && (
         <ul className="text-small text-danger">
           {other.map(([field, message]) => (
-            <li key={field}>{`${field} ${message}`}</li>
+            <li key={field}>{`${field.startsWith("fields.") ? "A custom field" : field} ${message}`}</li>
           ))}
         </ul>
       )}
@@ -367,6 +378,20 @@ function ItemForm({
           </Select>
         )}
       </Field>
+
+      {customFields.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {customFields.map((f) => (
+            <CustomFieldInput
+              key={f.id}
+              field={f}
+              value={values.fields[f.id] ?? ""}
+              error={said(f.name, errors[fieldErrorKey(f.id)])}
+              onChange={(value) => setValues((v) => ({ ...v, fields: { ...v.fields, [f.id]: value } }))}
+            />
+          ))}
+        </div>
+      )}
     </form>
   );
 }
