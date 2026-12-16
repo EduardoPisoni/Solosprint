@@ -10,6 +10,7 @@ type Project = Schemas["Project"];
 type WorkItem = Schemas["WorkItem"];
 type Sprint = Schemas["Sprint"];
 type Column = Schemas["Column"];
+type Field = Schemas["Field"];
 
 export type HistoryContext = {
   project: Project;
@@ -189,6 +190,9 @@ function changeLine(
   fields: ReadonlySet<string>,
   ctx: HistoryContext,
 ): string | string[] | null {
+  if (kind === "item" && field.startsWith("fields.")) {
+    return fieldValueLine(field.slice("fields.".length), from, to, ctx);
+  }
   const key = `${kind}.${field}`;
   switch (key) {
     case "project.name":
@@ -232,6 +236,8 @@ function changeLine(
       return `Renamed the levels to ${(to as string[]).join(" → ")}`;
     case "project.columns":
       return columnChanges((from ?? []) as Column[], (to ?? []) as Column[]);
+    case "project.fields":
+      return fieldChanges((from ?? []) as Field[], (to ?? []) as Field[]);
 
     default:
       return `Changed ${field}`;
@@ -266,6 +272,70 @@ export function columnChanges(before: readonly Column[], after: readonly Column[
 
   const order = (cols: readonly Column[]) => cols.filter((c) => old.has(c.id) && kept.has(c.id)).map((c) => c.id);
   if (order(before).join() !== order(after).join()) lines.push("Reordered the columns");
+  return lines;
+}
+
+/**
+ * A custom field value that changed. Values of a deleted field are left
+ * out: without its type, an option would read as a bare id.
+ */
+function fieldValueLine(id: string, from: unknown, to: unknown, ctx: HistoryContext): string {
+  const field = ctx.project.fields.find((f) => f.id === id);
+  if (!field) return `${!isSet(to) ? "Cleared" : isSet(from) ? "Changed" : "Set"} a deleted field`;
+  const name = quote(field.name);
+  if (!isSet(to)) return `Cleared ${name}`;
+  if (field.type === "checkbox") return `${to ? "Checked" : "Unchecked"} ${name}`;
+  if (!isSet(from)) return `Set ${name} to ${fieldValue(field, to)}`;
+  return `Changed ${name} from ${fieldValue(field, from)} to ${fieldValue(field, to)}`;
+}
+
+const MAX_VALUE_SHOWN = 60;
+
+function fieldValue(field: Field, value: unknown): string {
+  switch (field.type) {
+    case "select":
+      return field.options?.find((o) => o.id === value)?.name ?? "a deleted option";
+    case "date":
+      return fullDay(String(value));
+    case "text": {
+      const chars = [...String(value)];
+      return quote(chars.length > MAX_VALUE_SHOWN ? `${chars.slice(0, MAX_VALUE_SHOWN).join("")}…` : value);
+    }
+    default:
+      return String(value);
+  }
+}
+
+/** A calendar day with its year: a custom date can be years away. */
+function fullDay(date: string): string {
+  return new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+    new Date(`${date}T00:00:00Z`),
+  );
+}
+
+/** What changed between two custom field lists, field by field. */
+export function fieldChanges(before: readonly Field[], after: readonly Field[]): string[] {
+  const lines: string[] = [];
+  const old = new Map(before.map((f) => [f.id, f]));
+  const kept = new Set(after.map((f) => f.id));
+  const options = (f: Field) => JSON.stringify((f.options ?? []).map((o) => [o.id, o.name]));
+
+  for (const f of after) {
+    const was = old.get(f.id);
+    if (!was) {
+      lines.push(`Added the field ${quote(f.name)}`);
+      continue;
+    }
+    if (was.name !== f.name) lines.push(`Renamed the field ${quote(was.name)} to ${quote(f.name)}`);
+    if (was.levels?.join() !== f.levels?.join()) lines.push(`Changed the levels of ${quote(f.name)}`);
+    if (options(was) !== options(f)) lines.push(`Changed the options of ${quote(f.name)}`);
+  }
+  for (const f of before) {
+    if (!kept.has(f.id)) lines.push(`Removed the field ${quote(f.name)}`);
+  }
+
+  const order = (fields: readonly Field[]) => fields.filter((f) => old.has(f.id) && kept.has(f.id)).map((f) => f.id);
+  if (order(before).join() !== order(after).join()) lines.push("Reordered the fields");
   return lines;
 }
 

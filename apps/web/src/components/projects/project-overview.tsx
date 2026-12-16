@@ -4,8 +4,16 @@ import { useState } from "react";
 import { Button, EmptyState, ErrorNotice, Spinner } from "@/components/ui";
 import type { Schemas } from "@/lib/api";
 import { useProjectItems } from "@/lib/items";
-import { categoryLabel, describeRules, percentDone, summarizeProject } from "@/lib/projects";
+import {
+  categoryLabel,
+  describeRules,
+  fieldLevelsLabel,
+  fieldTypeLabel,
+  percentDone,
+  summarizeProject,
+} from "@/lib/projects";
 import { cx } from "@/lib/cx";
+import { FieldsDialog } from "./fields-dialog";
 import { useCurrentProject } from "./project-shell";
 import { RulesDialog } from "./rules-dialog";
 
@@ -120,6 +128,7 @@ function Overview({ project }: { project: Project }) {
       </div>
 
       <WorkflowRules project={project} />
+      <CustomFields project={project} />
     </div>
   );
 }
@@ -156,6 +165,45 @@ function WorkflowRules({ project }: { project: Project }) {
         ))}
       </ul>
       <RulesDialog open={editing} onClose={() => setEditing(false)} project={project} />
+    </section>
+  );
+}
+
+/** The fields the project adds to its items, with a way to change them. */
+function CustomFields({ project }: { project: Project }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <section aria-labelledby="fields" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 id="fields" className="font-display text-heading text-ink">
+          Custom fields
+        </h2>
+        <Button size="sm" onClick={() => setEditing(true)}>
+          Edit fields
+        </Button>
+      </div>
+      {project.fields.length === 0 ? (
+        <EmptyState
+          title="No custom fields"
+          description="Add what your items need beyond the basics, such as a due date or a context."
+        />
+      ) : (
+        <ul className="flex flex-col divide-y divide-line rounded-lg border border-line bg-surface-raised">
+          {project.fields.map((field) => (
+            <li key={field.id} className="flex items-start justify-between gap-4 px-5 py-3">
+              <span className="flex min-w-0 flex-col">
+                <span className="text-body text-ink wrap-break-word">{field.name}</span>
+                <span className="text-small text-ink-muted wrap-break-word">
+                  {fieldLevelsLabel(field, project.levels)}
+                  {field.options && ` · ${field.options.map((o) => o.name).join(", ")}`}
+                </span>
+              </span>
+              <span className="shrink-0 text-small text-ink-muted">{fieldTypeLabel[field.type]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <FieldsDialog open={editing} onClose={() => setEditing(false)} project={project} />
     </section>
   );
 }

@@ -109,13 +109,15 @@ instead of Tailwind's palette. Details and the full list:
 - `/`: projects. List, create (name, key, level labels) and edit name and
   level labels. Data and form logic live in `src/lib/projects`.
 - `/projects/[projectId]`: a project's overview. Progress, items per level
-  and per board column (with WIP limits), and editing. The project's pages
+  and per board column (with WIP limits), workflow rules, custom fields,
+  and editing. The project's pages
   share a layout (`ProjectShell`) with the header and tabs; they read the
   project with `useCurrentProject()`.
 - `/projects/[projectId]/backlog`: every item as a tree in rank order.
   Create items at any level or under a parent, edit them (including moving
   the subtree to a new parent), reorder among siblings, delete with the
-  subtree. Tree and form logic live in `src/lib/items`.
+  subtree. Tree and form logic live in `src/lib/items`. The item form
+  shows the project's custom fields for the item's level.
   Drag a row by its handle (dnd-kit) to reorder it; drag it sideways to
   change its parent. The drop always respects the level rule (a parent sits
   higher than its child) and shows at once, before the API answers. The

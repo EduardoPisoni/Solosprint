@@ -37,7 +37,7 @@ describe("createItemBody", () => {
 
   it("sends parent, estimate, description and column when given", () => {
     expect(
-      createItemBody({ level: 2, title: "Plan", description: "Notes", estimate: "2", parentId: "g", columnId: "c2", sprintId: "s1" }),
+      createItemBody({ level: 2, title: "Plan", description: "Notes", estimate: "2", parentId: "g", columnId: "c2", sprintId: "s1", fields: {} }),
     ).toEqual({ level: 2, title: "Plan", description: "Notes", estimate: 2, parentId: "g", columnId: "c2", sprintId: "s1" });
   });
 });
