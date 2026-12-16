@@ -63,7 +63,11 @@ type Project struct {
 	// Rules are the project's workflow rules (ADR-0005). Projects stored
 	// before rules existed decode with zero values; WithDefaults fills
 	// them in.
-	Rules       Rules     `bson:"rules"`
+	Rules Rules `bson:"rules"`
+	// Fields are the custom fields of the project's items (ADR-0005), in
+	// the order forms show them. Nil for projects stored before fields
+	// existed.
+	Fields      []Field   `bson:"fields"`
 	ItemCounter int64     `bson:"itemCounter"`
 	Version     int64     `bson:"version"`
 	CreatedAt   time.Time `bson:"createdAt"`
@@ -120,6 +124,9 @@ type WorkItem struct {
 	CreatedAt   time.Time  `bson:"createdAt"`
 	UpdatedAt   time.Time  `bson:"updatedAt"`
 	CompletedAt *time.Time `bson:"completedAt"`
+	// Fields are the custom field values. Stored ones can name fields or
+	// options deleted since; Project.knownValues leaves those out.
+	Fields FieldValues `bson:"fields"`
 
 	// Key is the readable id, such as LIFE-42. It is derived from the
 	// project key and the number, not stored.

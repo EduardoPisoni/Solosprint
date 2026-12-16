@@ -134,7 +134,7 @@ func toHistoryEntryJSON(e *board.HistoryEntry) (historyEntryJSON, error) {
 }
 
 // jsonValue turns a changed field's value into its API form: ids as hex
-// strings, times in UTC, columns with the Column schema. Values come as
+// strings, times in UTC, columns and custom fields with their schemas. Values come as
 // the service built them or as MongoDB decoded them, so both forms are
 // handled. Field names of stored documents already match the API's.
 func jsonValue(v any) any {
@@ -147,6 +147,8 @@ func jsonValue(v any) any {
 		return v.Time().UTC()
 	case []board.Column:
 		return toProjectJSON(&board.Project{Columns: v}).Columns
+	case []board.Field:
+		return toFieldsJSON(v)
 	case board.Rules:
 		return toRulesJSON(v)
 	case bson.D:

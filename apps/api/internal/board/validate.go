@@ -19,6 +19,11 @@ const (
 	maxTitle       = 200
 	maxDescription = 10000
 	maxWIPLimit    = 999
+
+	maxFields       = 20
+	maxFieldOptions = 50
+	maxFieldName    = 40 // of fields and options
+	maxFieldText    = 500
 )
 
 var keyPattern = regexp.MustCompile(`^[A-Z]{2,10}$`)

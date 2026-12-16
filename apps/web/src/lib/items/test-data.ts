@@ -19,6 +19,7 @@ export function workItem(overrides: Partial<Schemas["WorkItem"]> & { id: string 
     createdAt: "2026-12-01T10:00:00Z",
     updatedAt: "2026-12-01T10:00:00Z",
     completedAt: null,
+    fields: {},
     ...overrides,
   };
 }

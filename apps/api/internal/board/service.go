@@ -21,9 +21,9 @@ type Repository interface {
 	InsertProject(ctx context.Context, p *Project) error
 	GetProject(ctx context.Context, ownerID, id bson.ObjectID) (*Project, error)
 	ListProjects(ctx context.Context, ownerID bson.ObjectID) ([]Project, error)
-	// UpdateProject writes name, levels, columns, rules, version and
-	// updatedAt of p, if the stored version is still expectedVersion. It never touches
-	// itemCounter.
+	// UpdateProject writes name, levels, columns, rules, fields, version
+	// and updatedAt of p, if the stored version is still expectedVersion.
+	// It never touches itemCounter.
 	UpdateProject(ctx context.Context, p *Project, expectedVersion int64) error
 	// NextItemNumber atomically takes the next item number of a project.
 	NextItemNumber(ctx context.Context, projectID bson.ObjectID) (int64, error)
@@ -32,7 +32,7 @@ type Repository interface {
 	GetItem(ctx context.Context, projectID, id bson.ObjectID) (*WorkItem, error)
 	// ListItems returns the project's items matching f, ordered by rank.
 	ListItems(ctx context.Context, projectID bson.ObjectID, f ItemFilter) ([]WorkItem, error)
-	// UpdateItem writes the editable fields, parent, ancestors, rank,
+	// UpdateItem writes the editable and custom fields, parent, ancestors, rank,
 	// version and timestamps of item, if the stored version is still
 	// expectedVersion.
 	UpdateItem(ctx context.Context, item *WorkItem, expectedVersion int64) error
@@ -113,6 +113,7 @@ type NewProject struct {
 	Levels  []string
 	Columns []ColumnInput
 	Rules   RulesPatch
+	Fields  []FieldInput
 }
 
 // CreateProject creates a project owned by ownerID.
@@ -130,6 +131,7 @@ func (s *Service) CreateProject(ctx context.Context, ownerID bson.ObjectID, in N
 		columns = buildColumns(fe, in.Columns, nil)
 	}
 	rules := applyRules(fe, DefaultRules, in.Rules)
+	fields := buildFields(fe, in.Fields, nil)
 	if err := fe.err(); err != nil {
 		return nil, err
 	}
@@ -143,6 +145,7 @@ func (s *Service) CreateProject(ctx context.Context, ownerID bson.ObjectID, in N
 		Levels:    levels,
 		Columns:   columns,
 		Rules:     rules,
+		Fields:    fields,
 		Version:   1,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -171,12 +174,14 @@ func (s *Service) GetProject(ctx context.Context, ownerID, id bson.ObjectID) (*P
 
 // ProjectPatch lists the fields to change; nil leaves a field as is.
 // Columns, when set, is the full new list in board order. Rules changes
-// only the rules it sets.
+// only the rules it sets. Fields, when set, is the full new list; values
+// of a field or option it leaves out stay on the items, hidden.
 type ProjectPatch struct {
 	Name    *string
 	Levels  []string
 	Columns []ColumnInput
 	Rules   RulesPatch
+	Fields  []FieldInput
 }
 
 // UpdateProject applies patch if the project is still at version.
@@ -191,6 +196,9 @@ func (s *Service) UpdateProject(ctx context.Context, ownerID, id bson.ObjectID, 
 	// A project stored before rules existed gets its defaults here, so
 	// the history entry records only the rules the patch changes.
 	p.Rules = p.Rules.WithDefaults()
+	if p.Fields == nil {
+		p.Fields = []Field{}
+	}
 
 	fe := fieldErrors{}
 	updated := *p
@@ -204,6 +212,9 @@ func (s *Service) UpdateProject(ctx context.Context, ownerID, id bson.ObjectID, 
 		updated.Columns = buildColumns(fe, patch.Columns, p.Columns)
 	}
 	updated.Rules = applyRules(fe, p.Rules, patch.Rules)
+	if patch.Fields != nil {
+		updated.Fields = buildFields(fe, patch.Fields, p.Fields)
+	}
 	if err := fe.err(); err != nil {
 		return nil, err
 	}
@@ -245,6 +256,8 @@ type NewItem struct {
 	ColumnID    *bson.ObjectID
 	SprintID    *bson.ObjectID
 	Estimate    *float64
+	// Fields are custom field values, as in ItemPatch.
+	Fields FieldValues
 }
 
 // CreateItem adds a work item to one of the owner's projects. The
@@ -280,7 +293,9 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 	}
 
 	ancestors := []bson.ObjectID{}
+	var values FieldValues
 	if !fe.has("level") {
+		values = p.mergeValues(fe, in.Level, nil, in.Fields)
 		ancestors, err = s.ancestorsUnder(ctx, fe, p.ID, in.Level, in.ParentID, nil)
 		if err != nil {
 			return nil, err
@@ -313,6 +328,7 @@ func (s *Service) CreateItem(ctx context.Context, ownerID, projectID bson.Object
 		ColumnID:    column.ID,
 		SprintID:    in.SprintID,
 		Estimate:    in.Estimate,
+		Fields:      values,
 		Version:     1,
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -366,7 +382,7 @@ func (s *Service) ListItems(ctx context.Context, ownerID, projectID bson.ObjectI
 		return nil, err
 	}
 	for i := range items {
-		items[i].Key = itemKey(p.Key, items[i].Number)
+		p.present(&items[i])
 	}
 	return items, nil
 }
@@ -381,7 +397,7 @@ func (s *Service) GetItem(ctx context.Context, ownerID, projectID, id bson.Objec
 	if err != nil {
 		return nil, err
 	}
-	item.Key = itemKey(p.Key, item.Number)
+	p.present(item)
 	return item, nil
 }
 
@@ -411,6 +427,10 @@ type ItemPatch struct {
 	SprintID    Nullable[bson.ObjectID]
 	Estimate    Nullable[float64]
 	Position    *Position
+	// Fields is a merge patch of the custom field values: a value sets a
+	// field, nil unsets it, fields left out stay as they are. The value
+	// of a select is the option id as a hex string.
+	Fields FieldValues
 }
 
 // UpdateItem applies patch if the item is still at version. Moving into a
@@ -431,9 +451,13 @@ func (s *Service) UpdateItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	if item.Version != version {
 		return nil, ErrVersionConflict
 	}
+	// Values of deleted fields are dropped by this write. The user did not
+	// change them, so they are gone from both sides of the diff.
+	item.Fields = p.knownValues(item.Fields)
 
 	fe := fieldErrors{}
 	updated := *item
+	updated.Fields = p.mergeValues(fe, item.Level, item.Fields, patch.Fields)
 	if patch.Title != nil {
 		updated.Title = validateText(fe, "title", *patch.Title, maxTitle, true)
 	}
@@ -559,6 +583,7 @@ func (s *Service) DeleteItem(ctx context.Context, ownerID, projectID, id bson.Ob
 	if item.Version != version {
 		return ErrVersionConflict
 	}
+	item.Fields = p.knownValues(item.Fields) // for the snapshot
 	if !withSubtree {
 		has, err := s.repo.HasChildren(ctx, p.ID, item.ID)
 		if err != nil {
@@ -585,6 +610,7 @@ func (s *Service) DeleteItem(ctx context.Context, ownerID, projectID, id bson.Ob
 			return err
 		}
 		for i := range descendants {
+			descendants[i].Fields = p.knownValues(descendants[i].Fields)
 			if err := rec.deleted(itemRef(&descendants[i]), &descendants[i]); err != nil {
 				return err
 			}

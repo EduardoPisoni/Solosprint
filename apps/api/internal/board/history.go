@@ -276,6 +276,9 @@ func projectChanges(a, b *Project) []FieldChange {
 		addChange(&c, "columns", a.Columns, b.Columns)
 	}
 	diff(&c, "rules", a.Rules, b.Rules)
+	if !slices.EqualFunc(a.Fields, b.Fields, fieldsEqual) {
+		addChange(&c, "fields", a.Fields, b.Fields)
+	}
 	return c
 }
 
@@ -293,6 +296,7 @@ func itemChanges(a, b *WorkItem) []FieldChange {
 	diff(&c, "rank", a.Rank, b.Rank)
 	diffPtr(&c, "estimate", a.Estimate, b.Estimate)
 	diffTime(&c, "completedAt", a.CompletedAt, b.CompletedAt)
+	diffValues(&c, a.Fields, b.Fields)
 	return c
 }
 

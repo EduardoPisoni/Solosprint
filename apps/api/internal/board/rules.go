@@ -145,6 +145,7 @@ func (s *Service) followChildren(ctx context.Context, rec *recorder, p *Project,
 		if err != nil {
 			return err
 		}
+		parent.Fields = p.knownValues(parent.Fields)
 		current := p.category(parent.ColumnID)
 		target, err := s.parentTarget(ctx, p.ID, parent.ID, current, from, to)
 		if err != nil {

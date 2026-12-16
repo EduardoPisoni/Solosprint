@@ -17,6 +17,7 @@ const project: Schemas["Project"] = {
   levels: ["Goal", "Project", "Deliverable", "Task"],
   columns: [],
   rules: { wipLimits: "warn", parentFollowsChildren: false, estimateBeforeStart: false },
+  fields: [],
   version: 3,
   createdAt: "2026-12-01T10:00:00Z",
   updatedAt: "2026-12-01T10:00:00Z",

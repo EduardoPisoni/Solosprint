@@ -152,6 +152,12 @@ paths:
 
         `rules` changes only the rules it names. Turning a rule on changes
         no item: it acts on the next write.
+
+        `fields`, when sent, is the full new list of custom fields, in the
+        order forms show them, with ids as in `columns`; the `options` of a
+        select work the same way. A field's `type` cannot change. Removing
+        a field or an option changes no item: its values are no longer
+        returned, and are dropped the next time each item is written.
       operationId: updateProject
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -328,6 +334,10 @@ paths:
         With `parentFollowsChildren`, the item's ancestors may move in the
         same transaction, each with a history entry under the same
         `actionId` and a `cause`; the response holds only this item.
+
+        `fields` is a merge patch of the custom field values: a key with a
+        value sets that field, a key with `null` unsets it, and fields
+        left out stay as they are.
       operationId: updateItem
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -910,9 +920,92 @@ components:
         estimateBeforeStart:
           type: boolean
 
+    FieldType:
+      type: string
+      enum: [text, number, date, select, checkbox]
+    Field:
+      type: object
+      description: A custom field of the project's items (ADR-0005).
+      required: [id, name, type]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+          maxLength: 40
+        type:
+          $ref: "#/components/schemas/FieldType"
+        levels:
+          type: array
+          description: The item levels that have the field. Absent when every level has it.
+          items:
+            $ref: "#/components/schemas/Level"
+        options:
+          type: array
+          description: The choices of a `select`; absent for other types.
+          items:
+            $ref: "#/components/schemas/FieldOption"
+    FieldOption:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+          maxLength: 40
+    FieldInput:
+      type: object
+      required: [name, type]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+          description: Keep an existing field. Omit to create one.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: Unique in the project, ignoring case.
+        type:
+          $ref: "#/components/schemas/FieldType"
+          description: Cannot change on an existing field; delete it and add a new one.
+        levels:
+          type: array
+          description: Omit for every level.
+          items:
+            $ref: "#/components/schemas/Level"
+          minItems: 1
+        options:
+          type: array
+          description: Required for a `select`, not allowed for other types.
+          items:
+            $ref: "#/components/schemas/FieldOptionInput"
+          minItems: 1
+          maxItems: 50
+    FieldOptionInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+          description: Keep an existing option. Omit to create one.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: Unique in the field, ignoring case.
+    FieldValue:
+      description: |
+        By field type: `text`, a string of up to 500 characters; `number`,
+        a number; `date`, a `YYYY-MM-DD` string; `select`, the id of an
+        option; `checkbox`, a boolean.
+      type: [string, number, boolean]
+
     Project:
       type: object
-      required: [id, key, name, levels, columns, rules, version, createdAt, updatedAt]
+      required: [id, key, name, levels, columns, rules, fields, version, createdAt, updatedAt]
       properties:
         id:
           $ref: "#/components/schemas/Id"
@@ -938,6 +1031,11 @@ components:
             $ref: "#/components/schemas/Column"
         rules:
           $ref: "#/components/schemas/Rules"
+        fields:
+          type: array
+          description: Custom fields, in the order forms show them.
+          items:
+            $ref: "#/components/schemas/Field"
         version:
           type: integer
           format: int64
@@ -975,6 +1073,11 @@ components:
           maxItems: 20
         rules:
           $ref: "#/components/schemas/RulesInput"
+        fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldInput"
+          maxItems: 20
     UpdateProject:
       type: object
       additionalProperties: false
@@ -999,6 +1102,11 @@ components:
           maxItems: 20
         rules:
           $ref: "#/components/schemas/RulesInput"
+        fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldInput"
+          maxItems: 20
 
     WorkItem:
       type: object
@@ -1020,6 +1128,7 @@ components:
         - createdAt
         - updatedAt
         - completedAt
+        - fields
       properties:
         id:
           $ref: "#/components/schemas/Id"
@@ -1077,6 +1186,11 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the item entered a done column; null while it is not done.
+        fields:
+          type: object
+          description: Custom field values by field id. A field without a value has no key.
+          additionalProperties:
+            $ref: "#/components/schemas/FieldValue"
     CreateItem:
       type: object
       required: [level, title]
@@ -1100,6 +1214,13 @@ components:
         estimate:
           type: number
           minimum: 0
+        fields:
+          type: object
+          description: Custom field values by field id, as in an update.
+          additionalProperties:
+            oneOf:
+              - $ref: "#/components/schemas/FieldValue"
+              - type: "null"
     UpdateItem:
       type: object
       additionalProperties: false
@@ -1130,6 +1251,15 @@ components:
           minimum: 0
         position:
           $ref: "#/components/schemas/Position"
+        fields:
+          type: object
+          description: |
+            Custom field values by field id; `null` unsets one, and so does
+            a blank text. The field must belong to the item's level.
+          additionalProperties:
+            oneOf:
+              - $ref: "#/components/schemas/FieldValue"
+              - type: "null"
     Position:
       type: object
       description: |
@@ -1291,8 +1421,9 @@ components:
           description: |
             A field of the entity, named as in its resource. Items:
             `title`, `description`, `parentId`, `columnId`, `sprintId`,
-            `rank`, `estimate`, `completedAt`. Projects: `name`, `levels`,
-            `columns`, `rules`. Sprints: `name`, `goal`, `startDate`, `endDate`.
+            `rank`, `estimate`, `completedAt`, and `fields.<field id>`
+            for a custom field, which may have been deleted since. Projects:
+            `name`, `levels`, `columns`, `rules`, `fields`. Sprints: `name`, `goal`, `startDate`, `endDate`.
           example: columnId
         from:
           description: The value before, in the resource's format; `null` when unset.
