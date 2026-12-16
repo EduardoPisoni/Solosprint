@@ -54,6 +54,30 @@ func (r *rulesInputJSON) patch() board.RulesPatch {
 	}
 }
 
+type fieldJSON struct {
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Type    board.FieldType   `json:"type"`
+	Levels  []int             `json:"levels,omitempty"`
+	Options []fieldOptionJSON `json:"options,omitempty"`
+}
+
+type fieldOptionJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func toFieldsJSON(fields []board.Field) []fieldJSON {
+	out := make([]fieldJSON, len(fields))
+	for i, f := range fields {
+		out[i] = fieldJSON{ID: f.ID.Hex(), Name: f.Name, Type: f.Type, Levels: f.Levels}
+		for _, o := range f.Options {
+			out[i].Options = append(out[i].Options, fieldOptionJSON{ID: o.ID.Hex(), Name: o.Name})
+		}
+	}
+	return out
+}
+
 type projectJSON struct {
 	ID        string       `json:"id"`
 	Key       string       `json:"key"`
@@ -61,6 +85,7 @@ type projectJSON struct {
 	Levels    []string     `json:"levels"`
 	Columns   []columnJSON `json:"columns"`
 	Rules     rulesJSON    `json:"rules"`
+	Fields    []fieldJSON  `json:"fields"`
 	Version   int64        `json:"version"`
 	CreatedAt time.Time    `json:"createdAt"`
 	UpdatedAt time.Time    `json:"updatedAt"`
@@ -78,6 +103,7 @@ func toProjectJSON(p *board.Project) projectJSON {
 		Levels:    p.Levels,
 		Columns:   cols,
 		Rules:     toRulesJSON(p.Rules),
+		Fields:    toFieldsJSON(p.Fields),
 		Version:   p.Version,
 		CreatedAt: p.CreatedAt,
 		UpdatedAt: p.UpdatedAt,
@@ -102,6 +128,8 @@ type itemJSON struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
 	CompletedAt *time.Time `json:"completedAt"`
+	// Fields holds the custom field values by field id.
+	Fields map[string]any `json:"fields"`
 }
 
 func toItemJSON(it *board.WorkItem) itemJSON {
@@ -118,6 +146,10 @@ func toItemJSON(it *board.WorkItem) itemJSON {
 	if it.SprintID != nil {
 		s := it.SprintID.Hex()
 		sprintID = &s
+	}
+	values := make(map[string]any, len(it.Fields))
+	for id, v := range it.Fields {
+		values[id.Hex()] = jsonValue(v)
 	}
 	return itemJSON{
 		ID:          it.ID.Hex(),
@@ -137,6 +169,7 @@ func toItemJSON(it *board.WorkItem) itemJSON {
 		CreatedAt:   it.CreatedAt,
 		UpdatedAt:   it.UpdatedAt,
 		CompletedAt: it.CompletedAt,
+		Fields:      values,
 	}
 }
 
@@ -168,12 +201,61 @@ func toColumnInputs(fields map[string]string, in []columnInputJSON) []board.Colu
 	return out
 }
 
+type fieldInputJSON struct {
+	ID      *string                `json:"id"`
+	Name    string                 `json:"name"`
+	Type    board.FieldType        `json:"type"`
+	Levels  []int                  `json:"levels"`
+	Options []fieldOptionInputJSON `json:"options"`
+}
+
+type fieldOptionInputJSON struct {
+	ID   *string `json:"id"`
+	Name string  `json:"name"`
+}
+
+// toFieldInputs converts request custom fields like toColumnInputs.
+func toFieldInputs(fields map[string]string, in []fieldInputJSON) []board.FieldInput {
+	if in == nil {
+		return nil
+	}
+	out := make([]board.FieldInput, len(in))
+	for i, f := range in {
+		path := "fields[" + strconv.Itoa(i) + "]"
+		ids := parseIDs(fields, map[string]*string{path + ".id": f.ID})
+		out[i] = board.FieldInput{ID: ids[path+".id"], Name: f.Name, Type: f.Type, Levels: f.Levels}
+		for j, o := range f.Options {
+			key := path + ".options[" + strconv.Itoa(j) + "].id"
+			ids := parseIDs(fields, map[string]*string{key: o.ID})
+			out[i].Options = append(out[i].Options, board.FieldOptionInput{ID: ids[key], Name: o.Name})
+		}
+	}
+	return out
+}
+
+// toFieldValues converts the custom field values of an item request,
+// collecting keys that are not ids in fields. Values are checked by the
+// service.
+func toFieldValues(fields map[string]string, in map[string]any) board.FieldValues {
+	out := make(board.FieldValues, len(in))
+	for key, v := range in {
+		id, err := bson.ObjectIDFromHex(key)
+		if err != nil {
+			fields["fields."+key] = "is not a field of this project"
+			continue
+		}
+		out[id] = v
+	}
+	return out
+}
+
 type createProjectRequest struct {
 	Key     string            `json:"key"`
 	Name    string            `json:"name"`
 	Levels  []string          `json:"levels"`
 	Columns []columnInputJSON `json:"columns"`
 	Rules   *rulesInputJSON   `json:"rules"`
+	Fields  []fieldInputJSON  `json:"fields"`
 }
 
 type updateProjectRequest struct {
@@ -181,16 +263,18 @@ type updateProjectRequest struct {
 	Levels  []string          `json:"levels"`
 	Columns []columnInputJSON `json:"columns"`
 	Rules   *rulesInputJSON   `json:"rules"`
+	Fields  []fieldInputJSON  `json:"fields"`
 }
 
 type createItemRequest struct {
-	Level       *int     `json:"level"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	ParentID    *string  `json:"parentId"`
-	ColumnID    *string  `json:"columnId"`
-	SprintID    *string  `json:"sprintId"`
-	Estimate    *float64 `json:"estimate"`
+	Level       *int           `json:"level"`
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	ParentID    *string        `json:"parentId"`
+	ColumnID    *string        `json:"columnId"`
+	SprintID    *string        `json:"sprintId"`
+	Estimate    *float64       `json:"estimate"`
+	Fields      map[string]any `json:"fields"`
 }
 
 type updateItemRequest struct {
@@ -201,6 +285,7 @@ type updateItemRequest struct {
 	SprintID    nullable[string]  `json:"sprintId"`
 	Estimate    nullable[float64] `json:"estimate"`
 	Position    *positionJSON     `json:"position"`
+	Fields      map[string]any    `json:"fields"`
 }
 
 type positionJSON struct {

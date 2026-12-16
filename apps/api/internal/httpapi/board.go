@@ -60,6 +60,7 @@ func (h *boardHandlers) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]string{}
 	columns := toColumnInputs(fields, req.Columns)
+	customFields := toFieldInputs(fields, req.Fields)
 	if len(fields) > 0 {
 		h.fail(w, r, &board.ValidationError{Fields: fields})
 		return
@@ -71,6 +72,7 @@ func (h *boardHandlers) createProject(w http.ResponseWriter, r *http.Request) {
 		Levels:  req.Levels,
 		Columns: columns,
 		Rules:   req.Rules.patch(),
+		Fields:  customFields,
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -107,6 +109,7 @@ func (h *boardHandlers) updateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]string{}
 	columns := toColumnInputs(fields, req.Columns)
+	customFields := toFieldInputs(fields, req.Fields)
 	if len(fields) > 0 {
 		h.fail(w, r, &board.ValidationError{Fields: fields})
 		return
@@ -117,6 +120,7 @@ func (h *boardHandlers) updateProject(w http.ResponseWriter, r *http.Request) {
 		Levels:  req.Levels,
 		Columns: columns,
 		Rules:   req.Rules.patch(),
+		Fields:  customFields,
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -183,6 +187,7 @@ func (h *boardHandlers) createItem(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]string{}
 	ids := parseIDs(fields, map[string]*string{"parentId": req.ParentID, "columnId": req.ColumnID, "sprintId": req.SprintID})
+	values := toFieldValues(fields, req.Fields)
 	if len(fields) > 0 {
 		h.fail(w, r, &board.ValidationError{Fields: fields})
 		return
@@ -200,6 +205,7 @@ func (h *boardHandlers) createItem(w http.ResponseWriter, r *http.Request) {
 		ColumnID:    ids["columnId"],
 		SprintID:    ids["sprintId"],
 		Estimate:    req.Estimate,
+		Fields:      values,
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -250,6 +256,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		rawIDs["position.beforeId"] = req.Position.BeforeID
 	}
 	ids := parseIDs(fields, rawIDs)
+	values := toFieldValues(fields, req.Fields)
 	if len(fields) > 0 {
 		h.fail(w, r, &board.ValidationError{Fields: fields})
 		return
@@ -267,6 +274,7 @@ func (h *boardHandlers) updateItem(w http.ResponseWriter, r *http.Request) {
 		SprintID:    board.Nullable[bson.ObjectID]{Set: req.SprintID.Set, Value: ids["sprintId"]},
 		Estimate:    board.Nullable[float64]{Set: req.Estimate.Set, Value: req.Estimate.Value},
 		Position:    position,
+		Fields:      values,
 	})
 	if err != nil {
 		h.fail(w, r, err)

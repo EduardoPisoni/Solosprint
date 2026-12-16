@@ -95,6 +95,12 @@ export interface paths {
          *
          *     `rules` changes only the rules it names. Turning a rule on changes
          *     no item: it acts on the next write.
+         *
+         *     `fields`, when sent, is the full new list of custom fields, in the
+         *     order forms show them, with ids as in `columns`; the `options` of a
+         *     select work the same way. A field's `type` cannot change. Removing
+         *     a field or an option changes no item: its values are no longer
+         *     returned, and are dropped the next time each item is written.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -178,6 +184,10 @@ export interface paths {
          *     With `parentFollowsChildren`, the item's ancestors may move in the
          *     same transaction, each with a history entry under the same
          *     `actionId` and a `cause`; the response holds only this item.
+         *
+         *     `fields` is a merge patch of the custom field values: a key with a
+         *     value sets that field, a key with `null` unsets it, and fields
+         *     left out stay as they are.
          */
         patch: operations["updateItem"];
         trace?: never;
@@ -430,6 +440,46 @@ export interface components {
             parentFollowsChildren?: boolean;
             estimateBeforeStart?: boolean;
         };
+        /** @enum {string} */
+        FieldType: "text" | "number" | "date" | "select" | "checkbox";
+        /** @description A custom field of the project's items (ADR-0005). */
+        Field: {
+            id: components["schemas"]["Id"];
+            name: string;
+            type: components["schemas"]["FieldType"];
+            /** @description The item levels that have the field. Absent when every level has it. */
+            levels?: components["schemas"]["Level"][];
+            /** @description The choices of a `select`; absent for other types. */
+            options?: components["schemas"]["FieldOption"][];
+        };
+        FieldOption: {
+            id: components["schemas"]["Id"];
+            name: string;
+        };
+        FieldInput: {
+            /** @description Keep an existing field. Omit to create one. */
+            id?: components["schemas"]["Id"];
+            /** @description Unique in the project, ignoring case. */
+            name: string;
+            /** @description Cannot change on an existing field; delete it and add a new one. */
+            type: components["schemas"]["FieldType"];
+            /** @description Omit for every level. */
+            levels?: components["schemas"]["Level"][];
+            /** @description Required for a `select`, not allowed for other types. */
+            options?: components["schemas"]["FieldOptionInput"][];
+        };
+        FieldOptionInput: {
+            /** @description Keep an existing option. Omit to create one. */
+            id?: components["schemas"]["Id"];
+            /** @description Unique in the field, ignoring case. */
+            name: string;
+        };
+        /**
+         * @description By field type: `text`, a string of up to 500 characters; `number`,
+         *     a number; `date`, a `YYYY-MM-DD` string; `select`, the id of an
+         *     option; `checkbox`, a boolean.
+         */
+        FieldValue: string | number | boolean;
         Project: {
             id: components["schemas"]["Id"];
             /**
@@ -451,6 +501,8 @@ export interface components {
             /** @description Board columns, in board order. */
             columns: components["schemas"]["Column"][];
             rules: components["schemas"]["Rules"];
+            /** @description Custom fields, in the order forms show them. */
+            fields: components["schemas"]["Field"][];
             /** Format: int64 */
             version: number;
             /** Format: date-time */
@@ -465,12 +517,14 @@ export interface components {
             levels?: string[];
             columns?: components["schemas"]["ColumnInput"][];
             rules?: components["schemas"]["RulesInput"];
+            fields?: components["schemas"]["FieldInput"][];
         };
         UpdateProject: {
             name?: string;
             levels?: string[];
             columns?: components["schemas"]["ColumnInput"][];
             rules?: components["schemas"]["RulesInput"];
+            fields?: components["schemas"]["FieldInput"][];
         };
         WorkItem: {
             id: components["schemas"]["Id"];
@@ -507,6 +561,10 @@ export interface components {
              * @description When the item entered a done column; null while it is not done.
              */
             completedAt: string | null;
+            /** @description Custom field values by field id. A field without a value has no key. */
+            fields: {
+                [key: string]: components["schemas"]["FieldValue"];
+            };
         };
         CreateItem: {
             level: components["schemas"]["Level"];
@@ -516,6 +574,10 @@ export interface components {
             columnId?: components["schemas"]["Id"];
             sprintId?: components["schemas"]["Id"];
             estimate?: number;
+            /** @description Custom field values by field id, as in an update. */
+            fields?: {
+                [key: string]: components["schemas"]["FieldValue"] | null;
+            };
         };
         UpdateItem: {
             title?: string;
@@ -530,6 +592,13 @@ export interface components {
             sprintId?: components["schemas"]["Id"] | null;
             estimate?: number | null;
             position?: components["schemas"]["Position"];
+            /**
+             * @description Custom field values by field id; `null` unsets one, and so does
+             *     a blank text. The field must belong to the item's level.
+             */
+            fields?: {
+                [key: string]: components["schemas"]["FieldValue"] | null;
+            };
         };
         /**
          * @description Where to put the item: right after `afterId` and right before
@@ -628,8 +697,9 @@ export interface components {
             /**
              * @description A field of the entity, named as in its resource. Items:
              *     `title`, `description`, `parentId`, `columnId`, `sprintId`,
-             *     `rank`, `estimate`, `completedAt`. Projects: `name`, `levels`,
-             *     `columns`, `rules`. Sprints: `name`, `goal`, `startDate`, `endDate`.
+             *     `rank`, `estimate`, `completedAt`, and `fields.<field id>`
+             *     for a custom field, which may have been deleted since. Projects:
+             *     `name`, `levels`, `columns`, `rules`, `fields`. Sprints: `name`, `goal`, `startDate`, `endDate`.
              * @example columnId
              */
             field: string;
